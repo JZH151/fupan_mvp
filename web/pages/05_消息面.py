@@ -118,4 +118,4 @@ else:
         },
     )
 
-st.markdown('<div class="fab"><a href="/05_消息面?refresh=1" title="刷新消息">↻</a></div>', unsafe_allow_html=True)
+st.markdown('<div class="fab"><a href="/消息面?refresh=1" title="刷新消息">↻</a></div>', unsafe_allow_html=True)

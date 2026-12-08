@@ -111,10 +111,8 @@ THEME_CSS = """
     .bottom-nav .ico {{ font-size: 17px; }}
     .fab {{ right: 12px; bottom: 120px; z-index: 9998; }}
     .fab a {{ width: 44px; height: 44px; font-size: 20px; }}
-    /* 隐藏 Streamlit Cloud 自带的 Fork / GitHub 菜单，给内容让位 */
-    [data-testid="stAppViewContainer"] > header a,
-    [data-testid="stAppViewContainer"] > header button,
-    .stApp header a, .stApp header button {{ display: none !important; }}
+    /* 仅隐藏 Fork/GitHub 等外部按钮，保留侧边栏汉堡菜单 */
+    header a[href*="github"], header button[data-testid="stHeaderButton"] {{ display: none !important; }}
     /* 图表在手机上降低高度 */
     .js-plotly-plot .plotly {{ max-height: 320px !important; }}
     /* 表格横向滑动提示 */
@@ -129,10 +127,10 @@ THEME_CSS = """
 
 NAV_ITEMS = [
     ("home", "🏠", "总览", "/"),
-    ("news", "📰", "消息面", "/05_消息面"),
-    ("sector", "🔄", "题材轮动", "/03_题材热度"),
-    ("tier", "🪜", "连板梯队", "/02_连板梯队"),
-    ("analysis", "🧭", "分析框架", "/06_分析框架"),
+    ("news", "📰", "消息面", "/消息面"),
+    ("sector", "🔄", "题材轮动", "/题材热度"),
+    ("tier", "🪜", "连板梯队", "/连板梯队"),
+    ("analysis", "🧭", "分析框架", "/分析框架"),
 ]
 
 
