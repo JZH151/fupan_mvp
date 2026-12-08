@@ -1,0 +1,143 @@
+# fupan_mvp — A 股盘后复盘工具
+
+基于 Python 3.11 + Streamlit 1.35+ + SQLite3 + AkShare 的盘后复盘 MVP。全部数据来自 AkShare 公开免费接口，不接入任何实时行情付费源。
+
+## 运行
+
+### 方式一：桌面 APP（无需 Python）
+
+双击 `dist\FupanBox\FupanBox.exe`，或运行项目根目录的 `启动复盘盒子.bat`。
+APP 会自动启动内置服务并打开默认浏览器；数据保存在 exe 同级的
+`dist\FupanBox\data\fupan.db`，重启不会丢失。
+
+### 方式二：源码运行
+
+```bash
+pip install -r requirements.txt
+streamlit run web/app.py
+```
+
+源码与云部署已内置低限流默认配置（`FUPAN_HIST_SOURCE=tx`、`FUPAN_FETCH_HIST_OHLC=0`、
+`FUPAN_MAX_CONCEPTS=80`），无需手动设置。
+
+### 方式三：云部署（免费，电脑可关机）
+
+**Streamlit Community Cloud**
+
+1. 把项目推到 GitHub 公开仓库（`.gitignore` 已排除 `.venv/`、`dist/`、`build/` 和运行时数据库）。
+2. 打开 <https://share.streamlit.io>，用 GitHub 登录，点 **New app**。
+3. 选择仓库、分支，Main file path 填 `web/app.py`，Python version 选 3.11。
+4. 点 **Deploy**，首次启动会自动建库并初始化最近 5 个交易日（约 1–3 分钟）。
+5. 手机浏览器打开分配到的 `https://xxx.streamlit.app`，Chrome 菜单选「添加到主屏幕」，即可像 APP 一样全屏使用。
+
+说明：免费层文件系统不持久，服务重启后 `data/fupan.db` 会重建，但侧边栏会自动增量刷新到最新交易日；
+本地股票表 `data/stock_universe.csv` 随仓库提交，不会重复产生 29 秒的联网等待。
+免费应用一段时间不访问会休眠，首次打开需等待约半分钟。
+
+**Oracle Cloud Always Free（备选）**
+
+如需数据持久化和国内访问速度，可申请 Oracle 永久免费 ARM 实例（4 核 24G），
+安装 Python 3.11 后 `pip install -r requirements.txt`，用 `streamlit run web/app.py --server.address 0.0.0.0`
+启动，手机通过公网 IP 访问。注册需要信用卡验证（不扣费）。
+
+**手机体验**
+
+界面内置窄屏适配：压缩顶部与卡片留白、榜单卡片换行、底部导航缩小、表格横向滑动、
+metric 卡片两列排布。手机竖屏即可完成全部复盘操作。
+
+### 重新打包 APP
+
+```bash
+pip install pyinstaller
+python -m PyInstaller --noconfirm --clean --onedir --name FupanBox --paths . ^
+  --add-data "web;web" --add-data "data;data" ^
+  --collect-all streamlit --collect-all plotly --collect-all akshare ^
+  --hidden-import streamlit.web.cli --hidden-import data_pipeline.db ^
+  --hidden-import data_pipeline.fetch_daily --hidden-import data_pipeline.limit_up ^
+  --hidden-import data_pipeline.board_tier --hidden-import data_pipeline.sector_heat ^
+  --hidden-import data_pipeline.news --hidden-import data_pipeline.analysis ^
+  --hidden-import web.app --hidden-import web.components.tier_chart ^
+  --hidden-import web.components.heat_map desktop_app.py
+```
+
+打包产物在 `dist\FupanBox\`（约 263 MB，含 Python 运行时与全部依赖）。
+
+首次启动会自动建库（`data/fupan.db`，WAL 模式）、建表，并拉取最近 5 个有交易数据的交易日做初始化。初始化包含：
+
+- 涨停池 / 昨日涨停池 / 炸板池（`stock_zt_pool_em`、`stock_zt_pool_previous_em`、`stock_zt_pool_zbgc_em`）
+- 全市场日终快照（`stock_zh_a_spot_em`，仅最新交易日）
+- 历史涨停股的 OHLC（`stock_zh_a_hist`，按日缓存）
+- 概念板块列表、板块成分、板块历史行情（`stock_board_concept_name_em`、`stock_board_concept_cons_em`、`stock_board_concept_hist_em`）
+- 上市日期（`stock_info_sz_name_code` / `stock_info_sh_name_code` / `stock_info_bj_name_code`，缺失时按个股接口兜底）
+
+如需进一步调整首次初始化耗时，可设置环境变量覆盖默认值：
+
+```powershell
+$env:FUPAN_MAX_CONCEPTS = "120"   # 只拉前 120 个概念板块成分，默认 80
+$env:FUPAN_INIT_DAYS = "5"        # 初始化交易日数量，默认 5
+$env:FUPAN_FETCH_HIST_OHLC = "0"  # 跳过逐股历史 OHLC 拉取（默认已跳过）
+$env:FUPAN_HIST_SOURCE = "tx"     # 历史行情优先腾讯源（默认）
+```
+
+AkShare 1.20.45+ 已将 `tool_trade_date_hist_sina` 改名为 `calendar_trade_date_hist_sina`、
+`stock_zh_a_hist` 改名为 `stock_zh_a_hist_em`，代码已做双向兼容。若遇到东方财富
+push2 临时限流，初始化会记录告警并继续，稍后点击侧边栏「重新拉取并初始化」即可补齐。
+
+侧边栏「重新拉取并初始化」按钮可强制刷新。
+
+## 页面
+
+- **涨停池**：可排序表格 + 封单金额柱状图；过滤 ST、退市、上市不足 5 日新股。
+- **连板梯队**：按连板数分层展示，高亮最高板；含连板数、涨停类型、主线题材、封单/成交额比、晋级率、断板/反包事件。
+- **题材热度**：概念板块热力图；点击板块联动展示该板块涨停股。
+- **历史回测**：选择任意历史日期，还原当日涨停池、连板梯队、板块热度、断板/反包与晋级率走势。
+- **消息面**：财联社 / 东方财富 / 同花顺 / 新浪财经快讯聚合，题材关键词打标、搜索过滤、榜单式卡片与悬浮刷新。
+- **分析框架**：按「宏观 → 资金 → 行业 → 公司 → 技术」五层顺序分析，并用市场情绪校验，逐层给出指标状态、得分与综合决策建议。
+
+界面采用消息面 App 风格：顶部搜索头、榜单卡片、题材胶囊标签、底部五栏导航。
+
+## 数据口径
+
+- **涨停判定**：以 AkShare 涨停股池为权威名单，结合涨跌幅与涨停价阈值双重校验。
+- **一字板**：当日开盘价 = 最高价 = 最低价 = 收盘价且涨停；历史数据缺失 OHLC 时用「09:30 前首次封板 + 零炸板 + 低换手」兜底推断。
+- **连板数**：按交易日历跨日比对涨停池连续涨停天数，并与接口返回的连板数取较大值。
+- **断板**：昨日涨停、今日未涨停。
+- **反包**：近 5 个交易日内曾涨停，随后至少一个交易日未涨停，今日再次涨停。
+- **晋级率**：从 N 板晋级到 N+1 板的比例 = 今日 N+1 板家数 / 昨日 N 板家数。
+- **热度分**：`0.6 * min(涨停家数 * 12, 100) + 0.4 * min(max(涨幅中位数, 0) * 8, 100)`，截断到 0–100。
+
+## 目录结构
+
+```
+fupan_mvp/
+├── data_pipeline/
+│   ├── __init__.py
+│   ├── fetch_daily.py      # AkShare 数据拉取与初始化
+│   ├── limit_up.py         # 涨停池计算
+│   ├── board_tier.py       # 连板梯队算法
+│   ├── sector_heat.py      # 题材热度统计
+│   ├── news.py             # 消息面聚合与题材打标
+│   ├── analysis.py         # 五层分析框架
+│   └── db.py               # SQLite 读写封装
+├── web/
+│   ├── app.py              # Streamlit 主入口 + 公共主题/侧边栏
+│   ├── pages/
+│   │   ├── 01_涨停池.py
+│   │   ├── 02_连板梯队.py
+│   │   ├── 03_题材热度.py
+│   │   ├── 04_历史回测.py
+│   │   ├── 05_消息面.py
+│   │   └── 06_分析框架.py
+│   └── components/
+│       ├── tier_chart.py
+│       └── heat_map.py
+├── data/                   # 运行时生成 fupan.db
+├── requirements.txt
+└── README.md
+```
+
+## 已知限制
+
+- AkShare 接口字段会随版本变化，代码对各接口的主要别名字段做了兼容；若接口改名或限流，初始化会记录失败项并继续，页面显示已有数据。
+- 非最新交易日只有涨停池个股的日终 OHLC，未涨停个股的逐日全量行情不落库，因此题材涨幅中位数优先取板块历史行情，缺失时用当日可用成分股样本计算。
+- 本工具仅用于盘后复盘研究，不构成任何投资建议。
