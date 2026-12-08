@@ -228,14 +228,26 @@ DATE_PARTITIONED = {
 }
 
 
+_db_initialized = False
+
+
 def get_connection() -> sqlite3.Connection:
-    """返回配置好 WAL / 超时参数的新连接。"""
+    """返回配置好 WAL / 超时参数的新连接；首次连接时自动建表。"""
+    global _db_initialized
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=15, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=15000")
+    if not _db_initialized:
+        for ddl in SCHEMA.values():
+            conn.execute(ddl)
+        for table in DATE_PARTITIONED:
+            conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_date ON {table} (trade_date)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_concept_member_code ON concept_member (code)")
+        conn.commit()
+        _db_initialized = True
     return conn
 
 
