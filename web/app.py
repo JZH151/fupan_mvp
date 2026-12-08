@@ -91,10 +91,10 @@ THEME_CSS = """
   /* 手机窄屏适配：压缩留白、榜单卡片与底部导航，表格允许横向滑动 */
   @media (max-width: 768px) {{
     .block-container {{ padding: 0.6rem 0.7rem 110px !important; }}
-    .app-header {{ padding: 8px 12px; gap: 8px; margin-bottom: 10px; }}
+    .app-header {{ display: none !important; }}
     .app-logo {{ font-size: 18px; }}
     .app-search {{ display: none; }}
-    h1 {{ font-size: 1.5rem !important; }}
+    h1 {{ font-size: 1.5rem !important; margin-top: 0.5rem !important; }}
     h3 {{ font-size: 1.05rem !important; border-left-width: 3px; padding-left: 7px; }}
     .rank-card {{ padding: 10px 11px; gap: 8px; margin-bottom: 6px; }}
     .rank-num {{ min-width: 22px; font-size: 18px; }}
