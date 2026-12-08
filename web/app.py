@@ -90,7 +90,7 @@ THEME_CSS = """
 
   /* 手机窄屏适配：压缩留白、榜单卡片与底部导航，表格允许横向滑动 */
   @media (max-width: 768px) {{
-    .block-container {{ padding: 0.6rem 0.7rem 96px !important; }}
+    .block-container {{ padding: 0.6rem 0.7rem 110px !important; }}
     .app-header {{ padding: 8px 12px; gap: 8px; margin-bottom: 10px; }}
     .app-logo {{ font-size: 18px; }}
     .app-search {{ display: none; }}
@@ -106,11 +106,22 @@ THEME_CSS = """
     [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap; gap: 0.35rem; }}
     [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{ min-width: 46%; }}
     .stDataFrame {{ font-size: 11px; overflow-x: auto; }}
-    .bottom-nav {{ height: 58px; }}
-    .bottom-nav a {{ font-size: 10px; min-width: 52px; }}
-    .bottom-nav .ico {{ font-size: 18px; }}
-    .fab {{ right: 14px; bottom: 74px; }}
-    .fab a {{ width: 46px; height: 46px; font-size: 20px; }}
+    .bottom-nav {{ height: 64px; bottom: 48px; z-index: 9999; }}
+    .bottom-nav a {{ font-size: 10px; min-width: 18%; padding: 0 2px; }}
+    .bottom-nav .ico {{ font-size: 17px; }}
+    .fab {{ right: 12px; bottom: 120px; z-index: 9998; }}
+    .fab a {{ width: 44px; height: 44px; font-size: 20px; }}
+    /* 隐藏 Streamlit Cloud 自带的 Fork / GitHub 菜单，给内容让位 */
+    [data-testid="stAppViewContainer"] > header a,
+    [data-testid="stAppViewContainer"] > header button,
+    .stApp header a, .stApp header button {{ display: none !important; }}
+    /* 图表在手机上降低高度 */
+    .js-plotly-plot .plotly {{ max-height: 320px !important; }}
+    /* 表格横向滑动提示 */
+    [data-testid="stDataFrame"]::after {{
+      content: '← 左右滑动查看完整表格 →'; display: block; text-align: center;
+      color: #6f7f96; font-size: 10px; padding: 4px 0;
+    }}
   }}
 </style>
 """
