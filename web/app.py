@@ -90,7 +90,7 @@ THEME_CSS = """
 
   /* 手机窄屏适配：压缩留白、榜单卡片与底部导航，表格允许横向滑动 */
   @media (max-width: 768px) {{
-    .block-container {{ padding: 0.6rem 0.7rem 110px !important; }}
+    .block-container {{ padding: 0.3rem 0.7rem 80px !important; }}
     .app-header {{ display: none !important; }}
     .app-logo {{ font-size: 18px; }}
     .app-search {{ display: none; }}
@@ -106,10 +106,10 @@ THEME_CSS = """
     [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap; gap: 0.35rem; }}
     [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{ min-width: 46%; }}
     .stDataFrame {{ font-size: 11px; overflow-x: auto; }}
-    .bottom-nav {{ height: 64px; bottom: 48px; z-index: 9999; }}
+    .bottom-nav {{ height: 64px; bottom: 0; z-index: 9999; }}
     .bottom-nav a {{ font-size: 10px; min-width: 18%; padding: 0 2px; }}
     .bottom-nav .ico {{ font-size: 17px; }}
-    .fab {{ right: 12px; bottom: 120px; z-index: 9998; }}
+    .fab {{ right: 12px; bottom: 76px; z-index: 9998; }}
     .fab a {{ width: 44px; height: 44px; font-size: 20px; }}
     /* 仅隐藏 Fork/GitHub 等外部按钮，保留侧边栏汉堡菜单 */
     header a[href*="github"], header button[data-testid="stHeaderButton"] {{ display: none !important; }}
