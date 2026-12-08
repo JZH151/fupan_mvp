@@ -10,6 +10,7 @@ import os
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
 from datetime import date, datetime, timedelta
 from typing import Callable, Iterable
 
@@ -681,8 +682,12 @@ def initialize(
 # --------------------------------------------------------------------------- #
 # 自动增量刷新
 # --------------------------------------------------------------------------- #
+@lru_cache(maxsize=1)
 def latest_market_date() -> str | None:
-    """用市场活跃度接口获取最近一个已收盘交易日（不依赖东方财富 push2）。"""
+    """用市场活跃度接口获取最近一个已收盘交易日（不依赖东方财富 push2）。
+
+    进程内缓存 5 分钟：同一时段多页面切换不会重复联网。
+    """
     df = safe_call(ak.stock_market_activity_legu, tries=2)
     if df is None or df.empty:
         return None

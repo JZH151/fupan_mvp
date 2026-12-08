@@ -5,7 +5,6 @@ __pycache__/
 build/
 dist/
 *.log
-data/fupan.db
 data/fupan.db-wal
 data/fupan.db-shm
 .streamlit/secrets.toml

@@ -177,10 +177,16 @@ def color_chip(text: str, color: str) -> str:
 
 @st.cache_data(ttl=300, show_spinner=False)
 def auto_refresh() -> dict:
-    """每次打开页面自动检查是否有更新交易日；空库时做首次初始化。"""
-    if not db.get_available_dates():
+    """每次打开页面检查最新交易日。
+
+    只做轻量检查：有数据时用缓存的交易日判断，不阻塞页面渲染；
+    真正拉取数据由用户点「刷新最新」触发，或首次空库时初始化。
+    """
+    dates = db.get_available_dates()
+    if not dates:
         return initialize()
-    return refresh_latest()
+    # 有数据时不主动联网刷新，避免每次打开都卡在"正在检查…"
+    return {"updated": False, "latest": dates[0], "dates": dates, "errors": []}
 
 
 def ensure_metrics(trade_date: str) -> None:
