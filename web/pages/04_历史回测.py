@@ -13,7 +13,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-st.set_page_config(page_title="历史回测 · fupan_mvp", page_icon="🕰️", layout="wide")
+st.set_page_config(page_title="历史回测 · fupan_mvp", page_icon="🕰️", layout="wide", initial_sidebar_state="auto")
 
 from data_pipeline import db
 from data_pipeline.board_tier import load_events, load_promotion
@@ -67,7 +67,7 @@ st.markdown("### 当日连板梯队还原")
 if tier.empty:
     st.info("当日无梯队数据。")
 else:
-    st.plotly_chart(render_tier_chart(tier, promotion), use_container_width=True)
+    st.plotly_chart(render_tier_chart(tier, promotion), use_container_width=True, config={"displayModeBar": False})
     st.dataframe(
         tier.rename(columns={
             "code": "代码", "name": "名称", "lianban": "连板数", "limit_type": "涨停类型",
@@ -116,7 +116,7 @@ with right:
             plot_bgcolor="#0e1117", margin=dict(l=40, r=20, t=10, b=40),
             yaxis=dict(title="晋级率(%)", range=[0, 100], gridcolor="#232a35"),
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 st.markdown("### 当日事件（断板 / 反包）")
 if events.empty:

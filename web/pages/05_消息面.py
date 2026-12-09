@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st
 
-st.set_page_config(page_title="消息面 · fupan_mvp", page_icon="📰", layout="wide")
+st.set_page_config(page_title="消息面 · fupan_mvp", page_icon="📰", layout="wide", initial_sidebar_state="auto")
 
 from data_pipeline.news import (
     extract_bullish_stocks, fetch_latest_prices, fetch_news, rank_news, with_tags,

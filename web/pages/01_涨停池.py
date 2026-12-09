@@ -12,7 +12,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-st.set_page_config(page_title="涨停池 · fupan_mvp", page_icon="📈", layout="wide")
+st.set_page_config(page_title="涨停池 · fupan_mvp", page_icon="📈", layout="wide", initial_sidebar_state="auto")
 
 from data_pipeline import db
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
@@ -110,4 +110,4 @@ else:
         margin=dict(l=10, r=70, t=10, b=30),
         xaxis=dict(title="封单金额（亿元）", gridcolor="#232a35"),
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})

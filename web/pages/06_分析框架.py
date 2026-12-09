@@ -11,7 +11,7 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st
 
-st.set_page_config(page_title="分析框架 · fupan_mvp", page_icon="🧭", layout="wide")
+st.set_page_config(page_title="分析框架 · fupan_mvp", page_icon="🧭", layout="wide", initial_sidebar_state="auto")
 
 from data_pipeline import db
 from data_pipeline.analysis import all_layers

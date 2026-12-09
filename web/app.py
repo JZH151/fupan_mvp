@@ -47,11 +47,12 @@ THEME_CSS = """
     background: #121927; border: 1px solid #232b3a; border-left: 4px solid var(--accent, #2f6fed);
     border-radius: 10px; padding: 12px 14px;
   }}
-  .stMetric:nth-of-type(5n+1) {{ --accent: #ff4d4f; }}
-  .stMetric:nth-of-type(5n+2) {{ --accent: #ffb020; }}
-  .stMetric:nth-of-type(5n+3) {{ --accent: #36d1dc; }}
-  .stMetric:nth-of-type(5n+4) {{ --accent: #a855f7; }}
-  .stMetric:nth-of-type(5n+5) {{ --accent: #16b979; }}
+  /* 指标卡配色按列序号轮换（nth-of-type 在列容器下不生效，这里用列选择器） */
+  [data-testid="stColumn"]:nth-child(5n+1) .stMetric {{ --accent: #ff4d4f; }}
+  [data-testid="stColumn"]:nth-child(5n+2) .stMetric {{ --accent: #ffb020; }}
+  [data-testid="stColumn"]:nth-child(5n+3) .stMetric {{ --accent: #36d1dc; }}
+  [data-testid="stColumn"]:nth-child(5n+4) .stMetric {{ --accent: #a855f7; }}
+  [data-testid="stColumn"]:nth-child(5n+5) .stMetric {{ --accent: #16b979; }}
   .stMetric label {{ color: #93a3bb !important; font-size: 0.82rem !important; }}
   .stMetric [data-testid="stMetricValue"] {{ color: var(--accent, #f2f5f9) !important; font-weight: 700; }}
   .chip {{ display:inline-block; padding:2px 10px; margin:2px 4px 2px 0; border-radius:999px;
@@ -70,6 +71,13 @@ THEME_CSS = """
                padding:2px 9px; font-size:12px; margin:7px 6px 0 0; }}
   .news-tag.hot {{ border-color:#ff5b5b; color:#ff7676; }}
   .rank-meta {{ color:#6f7f96; font-size:11px; margin-top:7px; }}
+  .rank-summary {{ color:#a9b6c9; font-size:12px; line-height:1.6; margin-top:6px; }}
+  .rank-detail {{ margin-top:6px; }}
+  .rank-detail summary {{ color:#8fa1ba; font-size:11.5px; cursor:pointer; list-style:none; }}
+  .rank-detail summary::-webkit-details-marker {{ display:none; }}
+  .rank-detail summary::after {{ content:'⌄'; margin-left:4px; }}
+  .rank-detail[open] summary::after {{ content:'⌃'; }}
+  .rank-detail p {{ color:#a9b6c9; font-size:12px; line-height:1.6; margin:5px 0 0; }}
   .bottom-nav {{
     position: fixed; bottom: 0; left: 0; right: 0; height: 64px; z-index: 1000;
     display: flex; justify-content: space-around; align-items: center;
@@ -82,6 +90,68 @@ THEME_CSS = """
   .fab a {{ display:inline-flex; width:52px; height:52px; border-radius:50%; align-items:center; justify-content:center;
             background:linear-gradient(145deg,#8a6cf5,#5f4bd8); color:#fff; font-size:24px; text-decoration:none;
             box-shadow:0 6px 18px rgba(0,0,0,0.45); }}
+  /* 胶囊筛选（题材标签 / 概念筛选） */
+  .pill-row {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }}
+  .pill {{ display: inline-block; padding: 4px 11px; border-radius: 999px; font-size: 12px;
+           color: #cfd6e4; border: 1px solid #2b3446; background: #131c2c; white-space: nowrap; }}
+  .pill.active {{ color: #fff; border-color: var(--pill, #6c4bd8); background: var(--pill, #6c4bd8); }}
+
+  /* 跨日对比表：题材轮动矩阵 / 连板梯队 */
+  .table-wrap {{ overflow-x: auto; margin: 6px 0 14px; border: 1px solid #1d2637;
+                 border-radius: 12px; background: #0d1524; }}
+  table.grid-table {{ border-collapse: collapse; width: 100%; font-size: 12.5px; min-width: 500px; }}
+  table.grid-table th {{ background: #111a2a; color: #8b9ab3; font-weight: 600; padding: 7px 6px;
+                         text-align: center; border-bottom: 1px solid #1d2637; white-space: nowrap; }}
+  table.grid-table td {{ padding: 6px; text-align: center; border-bottom: 1px solid #16202f;
+                         color: #d7dfec; vertical-align: middle; }}
+  table.grid-table tbody tr:last-child td {{ border-bottom: none; }}
+  table.grid-table td.today, table.grid-table th.today {{ background: #141f31; }}
+  table.grid-table th.today {{ color: #b18cff; }}
+  table.grid-table td.hot {{ background: rgba(255,77,79,0.10); }}
+  table.grid-table td.warm {{ background: rgba(255,176,32,0.08); }}
+  .rank-col {{ width: 34px; color: #7c8aa0; font-size: 11px; }}
+  .cell-name {{ font-weight: 700; color: #eef2f9; font-size: 12.5px; line-height: 1.3; }}
+  .cell-meta {{ font-size: 10.5px; color: #8b9ab3; margin-top: 2px; }}
+  .cell-code {{ font-size: 10px; color: #6b7a92; }}
+  .up {{ color: #ff5b5b; }} .down {{ color: #4bd18a; }}
+  .flat {{ color: #9aa7bb; }} .muted {{ color: #5f6d84; }}
+  .lb {{ display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; }}
+  .lb.first {{ color: #9aa7bb; background: #1a2434; }}
+  .lb.mid {{ color: #ffd28a; background: rgba(255,176,32,0.14); }}
+  .lb.strong {{ color: #ff8a8a; background: rgba(255,77,79,0.16); }}
+  .name-col {{ text-align: left !important; white-space: nowrap; }}
+  .reason-col {{ text-align: left !important; min-width: 150px; font-size: 11px; color: #a9b6c9; }}
+  .mini-tag {{ display: inline-block; margin: 3px 4px 0 0; padding: 1px 6px; border-radius: 4px;
+               background: #16202f; border: 1px solid #223047; color: #8fa1ba; font-size: 10px; }}
+
+  /* 资金条形榜 */
+  .bar-list {{ border: 1px solid #1d2637; border-radius: 12px; background: #0d1524; padding: 8px 12px; }}
+  .bar-row {{ display: flex; align-items: center; gap: 10px; padding: 7px 0;
+              border-bottom: 1px dashed #16202f; }}
+  .bar-row:last-child {{ border-bottom: none; }}
+  .bar-rank {{ width: 18px; color: #6b7a92; font-size: 11px; text-align: right; }}
+  .bar-body {{ flex: 1; min-width: 0; }}
+  .bar-label {{ font-size: 12.5px; color: #e3e9f3; display: flex; align-items: center;
+                gap: 6px; flex-wrap: wrap; }}
+  .bar-sub {{ color: #72809a; font-size: 10.5px; }}
+  .bar-badge {{ padding: 0 5px; border-radius: 4px; background: var(--badge, #6c4bd8);
+                color: #fff; font-size: 10px; }}
+  .bar-track {{ height: 8px; margin-top: 4px; border-radius: 6px; background: #16202f; overflow: hidden; }}
+  .bar-fill {{ height: 100%; border-radius: 6px; }}
+  .bar-value {{ min-width: 76px; text-align: right; font-size: 12px; font-weight: 700; color: #ffb020; }}
+
+  /* 我的 · 页面入口卡片 */
+  .entry-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+                 gap: 8px; margin: 8px 0 16px; }}
+  .entry-card {{ display: flex; align-items: center; gap: 10px; padding: 11px 13px;
+                 background: #101a2a; border: 1px solid #1d2637; border-radius: 10px;
+                 text-decoration: none !important; }}
+  .entry-card:hover {{ border-color: #3a4661; }}
+  .entry-card .ico {{ font-size: 20px; }}
+  .entry-body {{ display: flex; flex-direction: column; line-height: 1.35; }}
+  .entry-body b {{ color: #eef2f9; font-size: 13.5px; }}
+  .entry-body i {{ color: #7c8aa0; font-size: 10.5px; font-style: normal; }}
+
   .stDataFrame {{ border: 1px solid #232b3a; border-radius: 10px; }}
   hr {{ border-color: #232b3a; }}
   ::-webkit-scrollbar {{ width: 9px; height: 9px; }}
@@ -94,15 +164,53 @@ THEME_CSS = """
     .app-header {{ display: none !important; }}
     .app-logo {{ font-size: 18px; }}
     .app-search {{ display: none; }}
-    h1 {{ font-size: 1.5rem !important; margin-top: 0.5rem !important; }}
+    h1 {{ font-size: 1.15rem !important; margin-top: 0.3rem !important; text-align: center; }}
     h3 {{ font-size: 1.05rem !important; border-left-width: 3px; padding-left: 7px; }}
+    .pill-row {{ flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }}
+    .pill {{ font-size: 11px; padding: 3px 9px; }}
+    table.grid-table {{ font-size: 11px; min-width: 0; width: 100%; }}
+    table.grid-table th {{ padding: 5px 3px; }}
+    table.grid-table td {{ padding: 4px 3px; }}
+    table.grid-table.ladder {{ table-layout: fixed; }}
+    table.grid-table.ladder .name-col {{ width: 68px; }}
+    table.grid-table.ladder th:not(.name-col):not(.reason-col) {{ width: 52px; }}
+    table.grid-table.ladder .reason-col {{ min-width: 0; font-size: 10px; }}
+    .cell-name {{ font-size: 11.5px; }}
+    .cell-meta {{ font-size: 9.5px; }}
+    .cell-code {{ display: none; }}
+    .lb {{ font-size: 10px; padding: 1px 4px; }}
+    .mini-tag {{ font-size: 9px; padding: 0 4px; }}
+    .entry-grid {{ grid-template-columns: repeat(2, 1fr) !important; gap: 6px; }}
+    .entry-card {{ padding: 9px 10px; }}
+    .entry-body b {{ font-size: 12.5px; }}
+    .entry-body i {{ display: none; }}
+    .reason-col {{ min-width: 96px; font-size: 10.5px; }}
+    .bar-value {{ min-width: 62px; font-size: 11.5px; }}
+    .bar-label {{ font-size: 12px; }}
     .rank-card {{ padding: 10px 11px; gap: 8px; margin-bottom: 6px; }}
     .rank-num {{ min-width: 22px; font-size: 18px; }}
     .rank-title {{ font-size: 13px; }}
     .news-tag {{ font-size: 11px; padding: 2px 7px; margin-top: 5px; }}
     .rank-meta {{ font-size: 10px; }}
     .chip {{ font-size: 0.72rem; padding: 2px 8px; margin: 2px 3px 2px 0; }}
-    .stMetric {{ padding: 9px 10px; }}
+    /* 指标卡压缩，横向等分排布，避免大字号挤成几屏 */
+    [data-testid="stHorizontalBlock"]:has(.stMetric) {{
+      display: grid !important;
+      grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)) !important;
+      gap: 6px !important;
+    }}
+    [data-testid="stHorizontalBlock"]:has(.stMetric) > [data-testid="stColumn"] {{
+      width: auto !important; min-width: 0 !important; flex: none !important;
+    }}
+    /* 四个指标时用 2×2，避免窄卡片把名称截断 */
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(4):last-child) {{
+      grid-template-columns: repeat(2, 1fr) !important;
+    }}
+    .stMetric {{ padding: 8px 9px !important; }}
+    .stMetric label {{ font-size: 0.68rem !important; white-space: normal !important;
+                       overflow: visible !important; text-overflow: clip !important; }}
+    .stMetric [data-testid="stMetricValue"] {{ font-size: 1.16rem !important;
+                                               overflow: visible !important; text-overflow: clip !important; }}
     [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap; gap: 0.35rem; }}
     [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{ min-width: 46%; }}
     .stDataFrame {{ font-size: 11px; overflow-x: auto; }}
@@ -111,10 +219,11 @@ THEME_CSS = """
     .bottom-nav .ico {{ font-size: 17px; }}
     .fab {{ right: 12px; bottom: 76px; z-index: 9998; }}
     .fab a {{ width: 44px; height: 44px; font-size: 20px; }}
-    /* 仅隐藏 Fork/GitHub 等外部按钮，保留侧边栏汉堡菜单 */
-    header a[href*="github"], header button[data-testid="stHeaderButton"] {{ display: none !important; }}
+    /* 隐藏云端 Deploy 等外部按钮，保留侧边栏汉堡菜单 */
+    header a[href*="github"], header button[data-testid="stHeaderButton"],
+    [data-testid="stAppDeployButton"] {{ display: none !important; }}
     /* 图表在手机上降低高度 */
-    .js-plotly-plot .plotly {{ max-height: 320px !important; }}
+    .js-plotly-plot .plotly {{ max-height: 340px !important; }}
     /* 表格横向滑动提示 */
     [data-testid="stDataFrame"]::after {{
       content: '← 左右滑动查看完整表格 →'; display: block; text-align: center;
@@ -126,11 +235,11 @@ THEME_CSS = """
 
 
 NAV_ITEMS = [
-    ("home", "🏠", "总览", "/"),
     ("news", "📰", "消息面", "/消息面"),
-    ("sector", "🔄", "题材轮动", "/题材热度"),
+    ("sector", "🔄", "题材轮动", "/题材轮动"),
+    ("bigdata", "📊", "大数据", "/大数据"),
     ("tier", "🪜", "连板梯队", "/连板梯队"),
-    ("analysis", "🧭", "分析框架", "/分析框架"),
+    ("me", "👤", "我", "/我的"),
 ]
 
 
@@ -237,8 +346,9 @@ def render_sidebar() -> str | None:
     st.sidebar.markdown(
         "".join(
             [
-                color_chip("涨停池", "#ff4d4f"), color_chip("连板梯队", "#ffb020"),
-                color_chip("题材热度", "#a855f7"), color_chip("历史回测", "#36d1dc"),
+                color_chip("消息面", "#2f6fed"), color_chip("题材轮动", "#a855f7"),
+                color_chip("大数据", "#ffb020"), color_chip("连板梯队", "#ff4d4f"),
+                color_chip("历史回测", "#36d1dc"),
             ]
         ),
         unsafe_allow_html=True,
@@ -280,12 +390,11 @@ def _overview(date: str) -> None:
     heat = db.read_table("sector_heat", date)
     promotion = db.read_table("promotion", date)
 
-    c1, c2, c3, c4, c5 = st.columns(5)
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("涨停家数", len(limit_up))
     c2.metric("最高连板", int(tier["lianban"].max()) if not tier.empty else 0)
-    c3.metric("一字板", int(limit_up["is_yizi"].sum()) if not limit_up.empty else 0)
-    c4.metric("活跃题材", len(heat[heat["zt_count"] > 0]) if not heat.empty else 0)
-    c5.metric("首板晋级率", f"{float(promotion.iloc[0]['rate']) * 100:.1f}%"
+    c3.metric("活跃题材", len(heat[heat["zt_count"] > 0]) if not heat.empty else 0)
+    c4.metric("首板晋级率", f"{float(promotion.iloc[0]['rate']) * 100:.1f}%"
               if not promotion.empty and promotion.iloc[0]["rate"] == promotion.iloc[0]["rate"] else "—")
 
     st.markdown(
@@ -314,7 +423,7 @@ def _overview(date: str) -> None:
             marker=dict(
                 color=zt_counts,
                 colorscale=[[0, "#2f6fed"], [0.45, "#a855f7"], [1, "#ff4d4f"]],
-                colorbar=dict(title="涨停", thickness=10, len=0.6),
+                showscale=False,
                 line=dict(color="#ffffff", width=0.4),
             ),
         )
@@ -328,24 +437,25 @@ def _overview(date: str) -> None:
         )
     )
     fig.update_layout(
-        template="plotly_dark", height=360, paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="#0e1117", margin=dict(l=40, r=40, t=20, b=40),
-        legend=dict(orientation="h", y=1.08, x=0),
+        template="plotly_dark", height=320, paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="#0e1117", margin=dict(l=34, r=34, t=46, b=46),
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0),
         yaxis=dict(title="家数", gridcolor="#232a35"),
+        xaxis=dict(tickformat="%m-%d", nticks=8, gridcolor="#1b2230"),
         yaxis2=dict(title="连板", overlaying="y", side="right", showgrid=False),
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 
 if __name__ == "__main__":
     st.set_page_config(
-        page_title="A股盘后复盘 · fupan_mvp",
+        page_title="复盘盒子 · 盘后复盘",
         page_icon="📊",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="auto",
     )
     apply_theme("home")
-    st.title("A 股盘后复盘 MVP")
+    st.title("复盘总览")
     st.caption("数据来源：AkShare 公开接口 | 仅用于盘后复盘研究，不构成投资建议")
     selected_date = render_sidebar()
     if selected_date:

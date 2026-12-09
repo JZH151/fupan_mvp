@@ -384,7 +384,16 @@ def rank_card_html(row: pd.Series, index: int) -> str:
         for i, t in enumerate(tags[:5])
     )
     title = html.escape(str(row.get("title", "")))
-    summary = html.escape(str(row.get("summary", ""))[:90])
+    summary = html.escape(str(row.get("summary", "") or "").strip())
+    if len(summary) > 80:
+        summary_html = (
+            '<details class="rank-detail"><summary>展开详情</summary>'
+            f"<p>{summary}</p></details>"
+        )
+    elif summary:
+        summary_html = f'<div class="rank-summary">{summary}</div>'
+    else:
+        summary_html = ""
     pub = row.get("pub_time")
     pub_text = pub.strftime("%m-%d %H:%M") if isinstance(pub, pd.Timestamp) and not pd.isna(pub) else ""
     source = html.escape(str(row.get("source", "")))
@@ -394,6 +403,7 @@ def rank_card_html(row: pd.Series, index: int) -> str:
         f'<div class="rank-body">'
         f'<div class="rank-title">{title}</div>'
         f'<div class="rank-tags">{tag_html}</div>'
+        f"{summary_html}"
         f'<div class="rank-meta">{pub_text} · {source}</div>'
         f'</div></div>'
     )
