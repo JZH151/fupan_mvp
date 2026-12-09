@@ -13,8 +13,8 @@ import streamlit as st
 st.set_page_config(page_title="我的 · fupan_mvp", page_icon="👤", layout="wide", initial_sidebar_state="auto")
 
 from data_pipeline import db
-from data_pipeline.fetch_daily import initialize, refresh_latest
-from web.app import apply_theme, color_chip, render_sidebar
+from data_pipeline.fetch_daily import initialize
+from web.app import apply_theme, color_chip, render_sidebar, sync_latest_data
 
 apply_theme("me")
 st.title("我的")
@@ -43,26 +43,17 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.markdown("### 交易日期")
-picked = st.selectbox(
-    "切换复盘日期", dates, index=dates.index(trade_date), key="me_trade_date",
-    help="切换后各页面同步使用该交易日",
-)
-if picked != trade_date:
-    st.query_params["date"] = picked
-    st.rerun()
+st.caption("页面顶部的日期条可直接切换最近交易日；侧边栏「更多交易日」可选择任意历史日期。")
 
 st.markdown("### 数据刷新")
 r1, r2 = st.columns(2)
 if r1.button("刷新最新交易日", use_container_width=True, type="primary"):
-    with st.spinner("正在刷新最新交易日…"):
-        refresh_latest(days=1, force=True)
-    st.cache_data.clear()
-    st.rerun()
+    sync_latest_data()
 if r2.button("全量重建（最近 5 日）", use_container_width=True):
     with st.spinner("正在全量重建最近 5 个交易日…"):
         initialize(force=True)
     st.cache_data.clear()
+    st.query_params["date"] = db.get_available_dates()[0]
     st.rerun()
 st.caption("云端首次刷新可能需要 1~3 分钟；完成后会自动重建涨停池、题材与连板梯队。")
 

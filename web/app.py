@@ -168,6 +168,10 @@ THEME_CSS = """
     h3 {{ font-size: 1.05rem !important; border-left-width: 3px; padding-left: 7px; }}
     .pill-row {{ flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }}
     .pill {{ font-size: 11px; padding: 3px 9px; }}
+    /* 日期胶囊与同步按钮保持同一行 */
+    [data-testid="stHorizontalBlock"]:has(button[data-variant="pills"]) > [data-testid="stColumn"] {{
+      min-width: 0 !important;
+    }}
     table.grid-table {{ font-size: 11px; min-width: 0; width: 100%; }}
     table.grid-table th {{ padding: 5px 3px; }}
     table.grid-table td {{ padding: 4px 3px; }}
@@ -284,7 +288,7 @@ def color_chip(text: str, color: str) -> str:
     return f'<span class="chip" style="--chip:{color}">{text}</span>'
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def auto_refresh() -> dict:
     """每次打开页面检查最新交易日。
 
@@ -314,32 +318,69 @@ def ensure_metrics(trade_date: str) -> None:
         compute_board_tier(trade_date)
 
 
-def render_sidebar() -> str | None:
-    """渲染全局侧边栏，返回选中交易日期。"""
-    refresh_info: dict = {}
+def sync_latest_data() -> None:
+    """拉取最新交易日并强制把复盘日切到最新，避免刷新后仍停留在旧日期。"""
     try:
-        with st.spinner("正在检查并刷新最新交易日…"):
-            refresh_info = auto_refresh()
+        with st.spinner("正在同步最新交易日…"):
+            info = refresh_latest(days=1, force=True)
+        latest = db.get_available_dates()[0]
+        message = f"同步完成，复盘日已切换到 {latest}"
+        errors = info.get("errors") if isinstance(info, dict) else None
+        if errors:
+            message += f"；部分数据告警：{str(errors)[:160]}"
     except Exception as exc:  # noqa: BLE001
-        st.sidebar.error(f"数据刷新失败：{exc}")
+        message = f"同步失败：{exc}"
+    auto_refresh.clear()
+    st.cache_data.clear()
+    st.session_state["sync_message"] = message
+    st.query_params["date"] = db.get_available_dates()[0]
+    st.rerun()
+
+
+def render_sidebar() -> str | None:
+    """渲染交易日期控制与侧边栏，返回选中的交易日期。"""
+    try:
+        auto_refresh()
+    except Exception as exc:  # noqa: BLE001
+        st.sidebar.error(f"数据检查失败：{exc}")
 
     dates = db.get_available_dates()
     if not dates:
         st.sidebar.warning("数据库暂无交易日数据，请点击下方按钮重试。")
         if st.sidebar.button("立即初始化"):
-            auto_refresh.clear()
-            st.rerun()
+            sync_latest_data()
         return None
 
     latest = dates[0]
     param_date = str(st.query_params.get("date", ""))
-    if refresh_info.get("updated") and param_date not in dates:
+    if param_date not in dates:
         param_date = latest
-    index = dates.index(param_date) if param_date in dates else 0
-    selected = st.sidebar.selectbox("交易日期", dates, index=index, key="global_trade_date")
+    selected = param_date
     st.session_state["trade_date"] = selected
     st.query_params["date"] = selected
     ensure_metrics(selected)
+
+    # 主区域日期条：手机端侧边栏收起时也能直接切换交易日
+    recent = list(dict.fromkeys([selected] + dates[:3]))[:3]
+    options = sorted(recent)
+    stale = f"（最新 {latest[5:]}）" if selected != latest else ""
+    picker, action = st.columns([4, 1], vertical_alignment="center")
+    with picker:
+        st.caption(f"复盘日 {stale}" if stale else "复盘日")
+        chosen = st.pills(
+            "复盘日", options, format_func=lambda d: d[5:],
+            default=selected if selected in options else options[0],
+            selection_mode="single", label_visibility="collapsed",
+        )
+        if chosen and chosen != selected:
+            st.query_params["date"] = chosen
+            st.rerun()
+    with action:
+        if st.button("↻ 同步", use_container_width=True, help="联网拉取最新交易日并自动切换"):
+            sync_latest_data()
+    sync_msg = st.session_state.pop("sync_message", "")
+    if sync_msg:
+        st.caption(sync_msg)
 
     st.sidebar.markdown("---")
     st.sidebar.markdown("### 导航")
@@ -354,6 +395,10 @@ def render_sidebar() -> str | None:
         unsafe_allow_html=True,
     )
     st.sidebar.caption("也可使用页面左上角菜单切换。")
+    sidebar_pick = st.sidebar.selectbox("更多交易日", dates, index=dates.index(selected))
+    if sidebar_pick != selected:
+        st.query_params["date"] = sidebar_pick
+        st.rerun()
     st.sidebar.markdown("---")
     st.sidebar.caption(
         f"最新交易日：{latest}\n"
@@ -367,11 +412,7 @@ def render_sidebar() -> str | None:
 
     c1, c2 = st.sidebar.columns(2)
     if c1.button("刷新最新", use_container_width=True):
-        with st.spinner("正在刷新最新交易日…"):
-            refresh_latest(days=1, force=True)
-        auto_refresh.clear()
-        st.cache_data.clear()
-        st.rerun()
+        sync_latest_data()
     if c2.button("回到最新", use_container_width=True):
         st.query_params["date"] = latest
         st.rerun()
@@ -380,6 +421,7 @@ def render_sidebar() -> str | None:
             initialize(force=True)
         auto_refresh.clear()
         st.cache_data.clear()
+        st.query_params["date"] = db.get_available_dates()[0]
         st.rerun()
     return selected
 
