@@ -17,6 +17,7 @@ from data_pipeline import db
 from data_pipeline.board_tier import load_board_tier
 from data_pipeline.limit_up import load_limit_up
 from web.app import apply_theme, color_chip, render_sidebar
+from web.components.kline_chart import render_kline
 from web.components.ui import bar_list
 
 
@@ -88,6 +89,7 @@ st.markdown(
         [
             {
                 "label": str(row["name"]),
+                "code": str(row["code"]),
                 "sub": str(row["code"]),
                 "value": f"{row['封单(亿)']:.2f} 亿",
                 "ratio": row["封单(亿)"],
@@ -107,6 +109,7 @@ st.markdown(
         [
             {
                 "label": str(row["name"]),
+                "code": str(row["code"]),
                 "sub": str(row["code"]),
                 "value": f"{row['成交额(亿)']:.2f} 亿",
                 "ratio": row["成交额(亿)"],
@@ -154,10 +157,16 @@ st.markdown("### 明细")
 detail = limit_up.sort_values("封单(亿)", ascending=False)[
     ["code", "name", "连板", "封单(亿)", "成交额(亿)", "pct", "limit_type"]
 ].rename(columns={"code": "代码", "name": "名称", "pct": "涨跌幅(%)", "limit_type": "涨停类型"})
-st.dataframe(
-    detail, use_container_width=True, hide_index=True, height=380,
+st.caption("点选任意一行查看个股 K 线")
+picked = st.dataframe(
+    detail, use_container_width=True, hide_index=False, height=380,
+    on_select="rerun", selection_mode="single-row",
     column_config={
         "封单(亿)": st.column_config.NumberColumn(format="%.2f"),
         "成交额(亿)": st.column_config.NumberColumn(format="%.2f"),
     },
 )
+if picked.selection.rows:
+    stock = detail.iloc[picked.selection.rows[0]]
+    st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
+    render_kline(str(stock["代码"]), str(stock["名称"]), height=420)

@@ -16,6 +16,7 @@ from data_pipeline.news import (
     extract_bullish_stocks, fetch_latest_prices, fetch_news, rank_news, with_tags,
 )
 from web.app import apply_theme, bar_column, color_chip
+from web.components.kline_chart import render_kline
 
 apply_theme("news")
 st.title("消息面")
@@ -105,11 +106,16 @@ else:
         ),
         unsafe_allow_html=True,
     )
-    st.dataframe(
-        bullish[["代码", "名称", "最新价", "涨跌幅(%)", "消息分", "利好关键词", "题材", "利好标题", "时间", "来源"]],
+    show = bullish[["代码", "名称", "最新价", "涨跌幅(%)", "消息分",
+                    "利好关键词", "题材", "利好标题", "时间", "来源"]]
+    st.caption("点选任意一行查看个股 K 线")
+    picked = st.dataframe(
+        show,
         use_container_width=True,
-        hide_index=True,
+        hide_index=False,
         height=460,
+        on_select="rerun",
+        selection_mode="single-row",
         column_config={
             "代码": st.column_config.TextColumn(width="small"),
             "最新价": st.column_config.NumberColumn("最新价", format="%.2f"),
@@ -117,5 +123,9 @@ else:
             "消息分": bar_column("消息分", "#ff4d4f", y_max=20),
         },
     )
+    if picked.selection.rows:
+        stock = show.iloc[picked.selection.rows[0]]
+        st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
+        render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
 
 st.markdown('<div class="fab"><a href="/消息面?refresh=1" title="刷新消息">↻</a></div>', unsafe_allow_html=True)

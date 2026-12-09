@@ -16,6 +16,7 @@ st.set_page_config(page_title="涨停池 · fupan_mvp", page_icon="📈", layout
 
 from data_pipeline import db
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
+from web.components.kline_chart import render_kline
 
 apply_theme("home")
 st.title("涨停池")
@@ -72,17 +73,25 @@ table = table.rename(
 )
 cols = ["代码", "名称", "现价", "涨跌幅(%)", "封单金额(亿)", "成交额(亿)",
         "封单/成交额", "换手率(%)", "封板时间", "炸板次数", "涨停类型", "概念标签", "所属行业"]
-st.dataframe(
-    table[[c for c in cols if c in table.columns]].sort_values("封单金额(亿)", ascending=False),
+sorted_view = table[[c for c in cols if c in table.columns]].sort_values("封单金额(亿)", ascending=False)
+st.caption("点选表格中的任意一行，下方直接展开该股的 K 线")
+selected = st.dataframe(
+    sorted_view,
     use_container_width=True,
-    hide_index=True,
+    hide_index=False,
     height=520,
+    on_select="rerun",
+    selection_mode="single-row",
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
         "封单金额(亿)": bar_column("封单金额(亿)", "#ff4d4f"),
         "封单/成交额": progress_column("封单/成交额", "#ffb020", max_value=100),
     },
 )
+if selected.selection.rows:
+    stock = sorted_view.iloc[selected.selection.rows[0]]
+    st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
+    render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
 
 st.markdown("### 封单金额 Top 20")
 top = view.sort_values("seal_amount", ascending=False).head(20).sort_values("seal_amount")

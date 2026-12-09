@@ -7,10 +7,32 @@ from __future__ import annotations
 
 import html
 from typing import Iterable, Sequence
+from urllib.parse import quote, urlparse
 
 
 def _esc(value: object) -> str:
     return html.escape(str(value if value is not None else ""))
+
+
+def detail_url(code: object) -> str:
+    """个股详情页链接；在 Streamlit 中保留当前站点 origin。"""
+    code_text = str(code or "").zfill(6)
+    try:
+        import streamlit as st
+
+        parsed = urlparse(st.context.url)
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else ""
+    except Exception:  # noqa: BLE001 - 裸运行环境没有 ScriptRunContext
+        origin = ""
+    return f"{origin}{quote('/个股详情')}?code={code_text}"
+
+
+def stock_link(code: object, name: object) -> str:
+    """可点击的股票名称 HTML。"""
+    return (
+        f'<a class="stock-link" href="{_esc(detail_url(code))}" target="_blank" '
+        f'rel="noopener">{_esc(name)}</a>'
+    )
 
 
 def pills(items: Iterable[tuple[str, str]], active: str = "") -> str:
@@ -88,7 +110,7 @@ def ladder_table(
 
     body = []
     for row in rows:
-        cells = [f'<td class="name-col"><b>{_esc(row["name"])}</b>'
+        cells = [f'<td class="name-col"><b>{stock_link(row.get("code", ""), row["name"])}</b>'
                  f'<div class="cell-code">{_esc(row.get("code", ""))}</div></td>']
         for date in dates:
             lianban = int(row.get("lianban", {}).get(date, 0) or 0)
@@ -130,11 +152,16 @@ def bar_list(items: Sequence[dict]) -> str:
             if badge
             else ""
         )
+        label = item.get("label", "")
+        if item.get("code"):
+            label_html = stock_link(item["code"], label)
+        else:
+            label_html = _esc(label)
         out.append(
             '<div class="bar-row">'
             f'<div class="bar-rank">{i}</div>'
             '<div class="bar-body">'
-            f'<div class="bar-label">{_esc(item.get("label", ""))}'
+            f'<div class="bar-label">{label_html}'
             f'<span class="bar-sub">{_esc(item.get("sub", ""))}</span>{badge_html}</div>'
             f'<div class="bar-track"><div class="bar-fill" style="width:{width:.1f}%;'
             f'background:{_esc(color)}"></div></div>'

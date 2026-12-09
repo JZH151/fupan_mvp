@@ -17,6 +17,7 @@ from data_pipeline import db
 from data_pipeline.sector_heat import load_sector_heat, stocks_in_board
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.heat_map import render_heat_map
+from web.components.kline_chart import render_kline
 from web.components.ui import rotation_matrix
 
 
@@ -109,10 +110,16 @@ else:
     view = view.rename(columns={"code": "代码", "name": "名称",
                                 "price": "现价", "pct": "涨跌幅(%)", "limit_type": "涨停类型"})
     cols = ["代码", "名称", "涨跌幅(%)", "封单(亿)", "成交额(亿)", "封单/成交额(%)", "涨停类型"]
-    st.dataframe(
-        view[[c for c in cols if c in view.columns]].sort_values("封单(亿)", ascending=False),
-        use_container_width=True, hide_index=True,
+    ranked = view[[c for c in cols if c in view.columns]].sort_values("封单(亿)", ascending=False)
+    st.caption("点选任意一行查看个股 K 线")
+    picked = st.dataframe(
+        ranked, use_container_width=True, hide_index=False,
+        on_select="rerun", selection_mode="single-row",
     )
+    if picked.selection.rows:
+        stock = ranked.iloc[picked.selection.rows[0]]
+        st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
+        render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
 
 with st.expander("板块热力图与完整热度榜"):
     st.plotly_chart(render_heat_map(heat, top_n=40), use_container_width=True, config={"displayModeBar": False})

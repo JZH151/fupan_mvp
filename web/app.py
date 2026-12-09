@@ -110,6 +110,9 @@ THEME_CSS = """
   table.grid-table td.hot {{ background: rgba(255,77,79,0.10); }}
   table.grid-table td.warm {{ background: rgba(255,176,32,0.08); }}
   .rank-col {{ width: 34px; color: #7c8aa0; font-size: 11px; }}
+  .stock-link {{ color: #8fd0ff !important; text-decoration: none !important;
+                 border-bottom: 1px dotted #4aa3df; }}
+  .stock-link:hover {{ color: #fff !important; border-bottom-style: solid; }}
   .cell-name {{ font-weight: 700; color: #eef2f9; font-size: 12.5px; line-height: 1.3; }}
   .cell-meta {{ font-size: 10.5px; color: #8b9ab3; margin-top: 2px; }}
   .cell-code {{ font-size: 10px; color: #6b7a92; }}
@@ -217,7 +220,7 @@ THEME_CSS = """
                                                overflow: visible !important; text-overflow: clip !important; }}
     [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap; gap: 0.35rem; }}
     [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{ min-width: 46%; }}
-    .stDataFrame {{ font-size: 11px; overflow-x: auto; }}
+    .stDataFrame {{ font-size: 11px; overflow-x: auto; max-height: 340px; }}
     .bottom-nav {{ height: 64px; bottom: 0; z-index: 9999; }}
     .bottom-nav a {{ font-size: 10px; min-width: 18%; padding: 0 2px; }}
     .bottom-nav .ico {{ font-size: 17px; }}
