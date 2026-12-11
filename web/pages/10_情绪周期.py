@@ -15,7 +15,9 @@ import streamlit as st
 st.set_page_config(page_title="情绪周期 · fupan_mvp", page_icon="🌡️", layout="wide",
                    initial_sidebar_state="auto")
 
-from data_pipeline.sentiment import PHASE_COLORS, load_sentiment, sentiment_history
+from data_pipeline.sentiment import (
+    PHASE_COLORS, compute_sentiment, load_sentiment, sentiment_history,
+)
 from web.app import apply_theme, color_chip, render_sidebar
 
 apply_theme("home")
@@ -24,9 +26,20 @@ trade_date = render_sidebar()
 if not trade_date:
     st.stop()
 
-s = load_sentiment(trade_date)
+try:
+    s = load_sentiment(trade_date)
+except Exception as exc:  # noqa: BLE001 - 云端数据目录不可写时给出可操作的提示
+    st.error(f"情绪指标读取失败：{exc}")
+    st.stop()
 if not s:
-    st.info("该交易日暂无情绪指标，请先同步数据。")
+    st.warning("该交易日暂无情绪指标。可点下方按钮重新计算；若云端提示只读，请先在「我的」页同步数据。")
+    if st.button("重新计算当前交易日情绪"):
+        try:
+            compute_sentiment(trade_date)
+            st.cache_data.clear()
+            st.rerun()
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"计算失败：{exc}")
     st.stop()
 
 score = float(s.get("sentiment_score") or 0)

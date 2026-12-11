@@ -17,6 +17,7 @@ os.environ.setdefault("FUPAN_HIST_SOURCE", "tx")
 os.environ.setdefault("FUPAN_FETCH_HIST_OHLC", "0")
 os.environ.setdefault("FUPAN_MAX_CONCEPTS", "80")
 
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -223,7 +224,7 @@ THEME_CSS = """
     [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{ min-width: 46%; }}
     .stDataFrame {{ font-size: 11px; overflow-x: auto; max-height: 340px; }}
     .bottom-nav {{ height: 64px; bottom: 0; z-index: 9999; }}
-    .bottom-nav a {{ font-size: 10px; min-width: 18%; padding: 0 2px; }}
+    .bottom-nav a {{ font-size: 9.5px; min-width: 15%; padding: 0 2px; }}
     .bottom-nav .ico {{ font-size: 17px; }}
     .fab {{ right: 12px; bottom: 76px; z-index: 9998; }}
     .fab a {{ width: 44px; height: 44px; font-size: 20px; }}
@@ -247,6 +248,7 @@ NAV_ITEMS = [
     ("sector", "🔄", "题材轮动", "/题材轮动"),
     ("bigdata", "📊", "大数据", "/大数据"),
     ("tier", "🪜", "连板梯队", "/连板梯队"),
+    ("sentiment", "🌡️", "情绪", "/情绪周期"),
     ("me", "👤", "我", "/我的"),
 ]
 
@@ -406,9 +408,9 @@ def render_sidebar() -> str | None:
     st.sidebar.markdown(
         "".join(
             [
-                color_chip("消息面", "#2f6fed"), color_chip("题材轮动", "#a855f7"),
-                color_chip("大数据", "#ffb020"), color_chip("连板梯队", "#ff4d4f"),
-                color_chip("历史回测", "#36d1dc"),
+                color_chip("消息面", "#2f6fed"), color_chip("情绪周期", "#16b979"),
+                color_chip("题材轮动", "#a855f7"), color_chip("大数据", "#ffb020"),
+                color_chip("连板梯队", "#ff4d4f"), color_chip("历史回测", "#36d1dc"),
             ]
         ),
         unsafe_allow_html=True,
@@ -471,7 +473,10 @@ def _overview(date: str) -> None:
 
     from data_pipeline.sentiment import PHASE_COLORS, load_sentiment
 
-    sentiment = load_sentiment(date)
+    try:
+        sentiment = load_sentiment(date)
+    except Exception:  # noqa: BLE001 - 情绪指标失败不影响总览
+        sentiment = {}
     if sentiment:
         phase = str(sentiment.get("phase") or "—")
         st.markdown(
@@ -534,7 +539,10 @@ def _overview(date: str) -> None:
 
     from data_pipeline.sentiment import sentiment_history
 
-    senti = sentiment_history().tail(15)
+    try:
+        senti = sentiment_history().tail(15)
+    except Exception:  # noqa: BLE001
+        senti = pd.DataFrame()
     if not senti.empty:
         st.markdown("### 情绪温度曲线")
         sfig = go.Figure()
