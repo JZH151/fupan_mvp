@@ -29,10 +29,10 @@ if not trade_date:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _picks(trade_date: str, mode: str, theme: str, exclude_yizi: bool, max_picks: int,
-           strict: bool, tradable: bool) -> dict:
+           strict: bool, tradable: bool, composite: bool) -> dict:
     result = select_stocks(trade_date, mode=mode,
                            theme=None if theme == "全部" else theme, max_picks=max_picks,
-                           strict=strict, tradable=tradable)
+                           strict=strict, tradable=tradable, composite=composite)
     if exclude_yizi and not result["picks"].empty:
         result["picks"] = result["picks"].query("limit_type != '一字板'").reset_index(drop=True)
     return result
@@ -51,14 +51,19 @@ tradable = c5.checkbox("只看可参与", value=True,
                             "次日实盘大概率买得到；连板股多为秒板/一字会被滤除")
 strict = st.checkbox("叠加严格过滤（换手≤8%·成交额≤5亿·无炸板）", value=False,
                      help="进一步提纯胜率，代价是信号天数更少；小样本验证，可能随数据调整")
+composite = st.checkbox("四维复合排序（情绪门控×题材×资金×消息）", value=True,
+                        help="按情绪/题材/资金/消息四维各 25 分合成排序，"
+                             "并用市场温度档位控制仓位：冰点档不入选")
 st.caption(MODES[mode]["desc"])
 
-with st.spinner("正在按五因子评分…"):
-    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks, strict, tradable)
+with st.spinner("正在按四维复合评分…" if composite else "正在按五因子评分…"):
+    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks, strict, tradable,
+                    composite)
 
 # ---- 历史信号表现（与当前筛选此刻数对齐的回测） ----
 eval_result = evaluate_signals(mode=mode, max_picks=max_picks, strict=strict,
-                               exclude_yizi=exclude_yizi, tradable=tradable)
+                               exclude_yizi=exclude_yizi, tradable=tradable,
+                               composite=composite)
 metrics = eval_result.get("metrics") or {}
 if metrics:
     h1, h2, h3, h4 = st.columns(4)
@@ -101,6 +106,22 @@ if score is not None and float(score) < 30:
 elif score is not None and float(score) >= 75:
     st.info("市场情绪高涨，注意高位分歧风险，避免追涨缩量板。")
 
+if composite and env.get("gate_level"):
+    factor = float(env.get("gate_factor") or 0)
+    if factor <= 0:
+        st.error(
+            f"情绪门控：{env['gate_level']}（仓位系数 {factor:.1f}）— {env.get('gate_note') or ''}"
+            "；该档位不入选，仅作观察池，下方候选为空属正常。"
+        )
+    elif factor < 1:
+        st.warning(
+            f"情绪门控：{env['gate_level']}（仓位系数 {factor:.1f}）— {env.get('gate_note') or ''}"
+        )
+    else:
+        st.success(
+            f"情绪门控：{env['gate_level']}（仓位系数 {factor:.1f}）— {env.get('gate_note') or ''}"
+        )
+
 for warning in result.get("errors") or []:
     st.caption(f"数据告警：{warning}")
 
@@ -117,14 +138,19 @@ table = picks.rename(columns={
 if "主线题材" not in table.columns:
     table["主线题材"] = "—"
 table["首次封板"] = table["首次封板"].astype(str).replace("", "—")
-for col in ("选股理由", "风险提示"):
+for col in ("选股理由", "风险提示", "四维综合分", "情绪维度", "题材维度", "资金维度", "消息维度"):
     if col not in table.columns:
         table[col] = "—"
 table = table.fillna("—")
 cols = ["代码", "名称", "连板", "评分", "标签", "主线题材", "封单额(亿)",
         "首次封板", "涨停类型", "可参与度", "选股理由", "风险提示"]
+if composite:
+    cols = ["代码", "名称", "连板", "四维综合分", "情绪维度", "题材维度", "资金维度",
+            "消息维度", "评分", "标签", "主线题材", "封单额(亿)", "首次封板",
+            "涨停类型", "可参与度", "选股理由", "风险提示"]
+table = table[cols]
 selected = st.dataframe(
-    table[cols],
+    table,
     use_container_width=True,
     hide_index=True,
     height=520,
@@ -133,6 +159,7 @@ selected = st.dataframe(
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
         "评分": progress_column("评分", "#a855f7", max_value=100),
+        "四维综合分": progress_column("四维综合分", "#2f6fed", max_value=100),
         "封单额(亿)": bar_column("封单额(亿)", "#ff4d4f"),
         "选股理由": st.column_config.TextColumn(width="large"),
         "风险提示": st.column_config.TextColumn(width="medium"),
@@ -147,8 +174,21 @@ if selected.selection.rows:
         st.markdown(f"**风险提示**：{stock['风险提示']}")
 
 with st.expander("打分模型说明"):
+    if composite:
+        st.caption(
+            "四维综合分满分 100＝情绪(25)＋题材(25)＋资金(25)＋消息(25)，按此排序；"
+            "下方五因子「评分」仍保留供对照。\n"
+            "· 情绪：当日市场温度直接折算(25)，同时按温度分档做仓位门控——"
+            "≥75 重仓、60~75 标准仓、30~60 减半仓、<30 空仓观察(不入选)。\n"
+            "· 题材：所属题材热度排名(15)＋主线地位(5)＋板块涨停家数(5)，"
+            "概念接口未落地时用行业热度近似。\n"
+            "· 资金：封单/流通市值比(10)＋封单/成交额比排名(10)＋低换手(5)－炸板惩罚。\n"
+            "· 消息：当日新闻题材标签与个股概念标签匹配(25)；新闻拉取失败时降级为"
+            "行业/名称在新闻标题中的直匹配，仍无数据则记 0 分（只影响排序，不设门槛）。\n"
+            "信号只使用 T 日收盘后数据，不代表次日必然可买入。"
+        )
     st.caption(
-        "评分满分 100＝连板地位(25)＋封单强度(25)＋题材热度(20)＋封板质量(20)＋市场情绪(10)。\n"
+        "五因子评分满分 100＝连板地位(25)＋封单强度(25)＋题材热度(20)＋封板质量(20)＋市场情绪(10)。\n"
         "· 连板地位：3~4 板最高，2 板次之，首板再次，5 板以上高位衰减；断板反包小幅加成。\n"
         "· 封单强度：当日封单额排名百分位(20)＋封单/流通市值封成比(5，封成比 10% 满分)。\n"
         "· 题材热度：所属题材当日热度排名(15)＋题材龙头(5)。\n"

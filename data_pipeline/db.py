@@ -266,6 +266,21 @@ SCHEMA: dict[str, str] = {
             payload    TEXT,
             PRIMARY KEY (trade_date, strategy)
         )""",
+    "factor_daily": """
+        CREATE TABLE IF NOT EXISTS factor_daily (
+            trade_date      TEXT NOT NULL,
+            code            TEXT NOT NULL,
+            name            TEXT,
+            mode            TEXT NOT NULL DEFAULT '综合评分',
+            sentiment_dim   REAL,
+            theme_dim       REAL,
+            capital_dim     REAL,
+            news_dim        REAL,
+            composite_score REAL,
+            gate_factor     REAL,
+            gate_level      TEXT,
+            PRIMARY KEY (trade_date, code, mode)
+        )""",
     "meta": """
         CREATE TABLE IF NOT EXISTS meta (
             key   TEXT PRIMARY KEY,
@@ -292,6 +307,7 @@ PK: dict[str, tuple[str, ...]] = {
     "market_breadth": ("trade_date",),
     "stock_daily": ("trade_date", "code", "adj"),
     "backtest_result": ("trade_date", "strategy"),
+    "factor_daily": ("trade_date", "code", "mode"),
     "meta": ("key",),
 }
 
@@ -299,7 +315,7 @@ DATE_PARTITIONED = {
     "daily_quote", "zt_pool", "prev_zt_pool", "zb_pool", "concept_board",
     "concept_board_daily", "limit_up", "board_tier", "tier_event",
     "promotion", "sector_heat", "market_sentiment", "index_daily",
-    "market_breadth", "stock_daily", "backtest_result",
+    "market_breadth", "stock_daily", "backtest_result", "factor_daily",
 }
 
 

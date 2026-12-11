@@ -44,6 +44,87 @@ STRICT_LIMITS = {"max_turnover": 8.0, "max_amount": 5e8, "max_breaks": 0}
 TRADABLE_LIMITS = {"min_seal_min": 570, "max_seal_min": 630,
                    "max_seal_amount_ratio": 1.5, "max_breaks": 1}
 
+# 四维复合口径（与五因子并存，composite=True 时启用）：
+# 情绪门控（温度分档定仓位）× 题材热度 × 资金强度 × 消息催化，
+# 各占 25 分，合成综合分；情绪分档同时输出仓位建议。
+DIM_WEIGHTS = {"情绪": 25, "题材": 25, "资金": 25, "消息": 25}
+
+# 情绪门控分档：(最低温度, 仓位系数, 建议, 说明)
+SENTIMENT_GATES = [
+    (75.0, 1.0, "重仓", "高潮：情绪高涨但注意分歧，优选主线龙头"),
+    (60.0, 1.0, "标准仓", "发酵：主线明确，可按正常仓位参与"),
+    (45.0, 0.5, "减半仓", "启动/退潮：只留 A·可参与且封单达标者"),
+    (30.0, 0.5, "减半仓", "退潮：炸板率高，只做最强主线"),
+    (0.0, 0.0, "空仓观察", "冰点：原则上不参与，仅作观察池"),
+]
+
+
+def sentiment_gate(env_score: float | None) -> dict:
+    """按市场温度返回门控档位：仓位系数、建议、说明。"""
+    score = 50.0 if env_score is None else float(env_score)
+    for threshold, factor, level, note in SENTIMENT_GATES:
+        if score >= threshold:
+            return {"score": score, "factor": factor, "level": level, "note": note}
+    return {"score": score, "factor": 0.5, "level": "减半仓", "note": "退潮：炸板率高，只做最强主线"}
+
+
+def _theme_dim_score(heat_pct: pd.Series, top_theme: pd.Series,
+                     is_leader: pd.Series, zt_count: pd.Series) -> pd.Series:
+    """题材维度(25)：热度排名(15) + 主线地位(5) + 板块涨停家数(5，≥5 家满分)。"""
+    rank_part = _rank_pct(heat_pct) * 15.0
+    main_part = (top_theme.astype(float) * 2.0 + is_leader.astype(float) * 3.0)
+    count_part = (zt_count.clip(lower=0) / 5.0).clip(0, 1) * 5.0
+    return rank_part + main_part + count_part
+
+
+def _capital_dim_score(seal_ratio: pd.Series, seal_amount_ratio: pd.Series,
+                       turnover: pd.Series, break_count: pd.Series) -> pd.Series:
+    """资金维度(25)：封单/流通比(10) + 封单/成交比排名(10) + 低换手(5)。"""
+    seal_part = (seal_ratio.clip(lower=0, upper=0.10) / 0.10) * 10.0
+    rank_part = _rank_pct(seal_amount_ratio) * 10.0
+    turnover_part = (1.0 - (turnover.clip(lower=0, upper=20.0) / 20.0)).clip(0, 1) * 5.0
+    penalty = (break_count.clip(lower=0) * 2.0).clip(upper=5.0)
+    return (seal_part + rank_part + turnover_part - penalty).clip(0.0, 25.0)
+
+
+def _message_dim_score(frame: pd.DataFrame, trade_date: str) -> pd.Series:
+    """消息维度(25)：按个股概念标签与当日新闻题材标签匹配打分。
+
+    拉取当日新闻（与消息面页同源），用 tag_text 提取题材标签，
+    与个股 concept_tags 做包含匹配；云端拉取失败时降级为
+    「行业/名称关键词是否在当日新闻标题中出现」的直匹配；仍无则全 0，
+    不阻断选股（此时该维度无区分度，只影响排序不影响门槛）。
+    """
+    index = frame.index
+    try:
+        texts = frame.get("concept_tags", "").fillna("").astype(str)
+        names = frame.get("name", "").fillna("").astype(str)
+        industries = frame.get("industry", "").fillna("").astype(str)
+
+        from data_pipeline.news import fetch_news, tag_text
+
+        news = fetch_news()
+        if news is not None and not news.empty:
+            tagged = news.assign(tags=news.apply(
+                lambda r: tag_text(f"{r['title']} {r.get('summary', '')}"), axis=1))
+            hit_tags: set[str] = set()
+            for tags in tagged["tags"]:
+                hit_tags.update(tags)
+            if hit_tags:
+                matched = texts.map(
+                    lambda tags: sum(1 for tag in hit_tags if tag and tag in tags))
+                return (matched.clip(upper=3) / 3.0 * 25.0).astype(float)
+
+        # 降级：行业/名称词在新闻标题中的直匹配
+        if news is not None and not news.empty:
+            haystack = " ".join(news["title"].astype(str).tolist())
+            hits = industries.map(lambda w: 1 if w and len(w) >= 2 and w in haystack else 0) \
+                + names.map(lambda w: 1 if w and w in haystack else 0)
+            return (hits.clip(upper=2) / 2.0 * 25.0).astype(float)
+    except Exception:  # noqa: BLE001 - 消息拉取失败不应阻断选股
+        pass
+    return pd.Series(0.0, index=index)
+
 
 def _num(frame: pd.DataFrame, col: str, fill: float = 0.0) -> pd.Series:
     """安全取列并转数值，缺失列返回全 fill 值。"""
@@ -161,13 +242,15 @@ def select_stocks(
     max_picks: int = 20,
     strict: bool = False,
     tradable: bool = False,
+    composite: bool = True,
 ) -> dict:
     """对指定交易日执行多因子选股。
 
-    返回 dict：env（市场环境）、picks（候选池 DataFrame）、
+    返回 dict：env（市场环境，含四维门控）、picks（候选池 DataFrame）、
     universe（候选池大小）、mode（生效的预设）、errors（告警列表）。
     strict=True 时额外应用 STRICT_LIMITS 严格过滤；
-    tradable=True 时额外应用 TRADABLE_LIMITS 可参与过滤。
+    tradable=True 时额外应用 TRADABLE_LIMITS 可参与过滤；
+    composite=True 时四维复合分生效并按门控有效化排序（空仓档不入选）。
     """
     errors: list[str] = []
     preset = MODES.get(mode, MODES["综合评分"])
@@ -234,6 +317,31 @@ def select_stocks(
     sentiment_bonus = (env["score"] or 0.0) / 100.0 * WEIGHTS["情绪"]
     score["情绪分"] = sentiment_bonus
 
+    # ---- 四维复合（与五因子并行）----
+    gate = sentiment_gate(env["score"])
+    env["gate_factor"] = gate["factor"]
+    env["gate_level"] = gate["level"]
+    env["gate_note"] = gate["note"]
+    seal_amount_ratio_all = _num(df, "seal_amount") / _num(df, "amount", 0.0).replace(0, np.nan)
+    zt_count_map = {}
+    if not heat.empty:
+        zt_count_map = dict(zip(heat["board_name"].astype(str),
+                                pd.to_numeric(heat["zt_count"], errors="coerce").fillna(0)))
+    dim = pd.DataFrame(index=df.index)
+    dim["情绪维度"] = gate["score"] / 100.0 * DIM_WEIGHTS["情绪"]
+    dim["题材维度"] = _theme_dim_score(
+        df["theme_heat_score"], df["is_top_theme"], df["is_leader"],
+        df["main_theme"].map(lambda t: zt_count_map.get(str(t), 0.0)),
+    )
+    dim["资金维度"] = _capital_dim_score(
+        _num(df, "seal_ratio"), seal_amount_ratio_all,
+        _num(df, "turnover"), _num(df, "break_count"),
+    )
+    dim["消息维度"] = _message_dim_score(df, trade_date) if composite else 0.0
+    df = df.join(dim)
+    df["四维综合分"] = dim.sum(axis=1).round(1)
+    df["复合有效分"] = (df["四维综合分"] * gate["factor"]).round(1)
+
     df = df.join(score)
     df["评分"] = score.sum(axis=1).round(1)
 
@@ -260,8 +368,11 @@ def select_stocks(
     picks["封单额(亿)"] = (_num(picks, "seal_amount") / 1e8).round(2)
     picks["封成比(%)"] = (_num(picks, "seal_ratio") * 100).round(2)
     picks["可参与度"] = [_tradable_level(r) for r in picks.itertuples(index=False)]
+    if gate["factor"] <= 0 and composite:
+        picks = picks.iloc[0:0]
+    sort_cols = ["四维综合分", "评分"] if composite else ["评分"]
     picks = picks.sort_values(
-        ["评分", "seal_amount", "lianban"], ascending=[False, False, False]
+        sort_cols + ["seal_amount", "lianban"], ascending=[False] * len(sort_cols) + [False, False]
     ).head(max_picks)
 
     picks["标签"] = [
@@ -273,11 +384,26 @@ def select_stocks(
         _reasons(r, env) for r in picks.itertuples(index=False)
     ]
     picks["风险提示"] = [_risks(r, env) for r in picks.itertuples(index=False)]
+    picks["主线题材"] = picks["main_theme"]
 
     columns = ["code", "name", "lianban", "评分", "标签", "主线题材", "封单额(亿)",
                 "封成比(%)", "turnover", "amount", "break_count", "first_seal_time",
-                "limit_type", "可参与度", "选股理由", "风险提示"]
+                "limit_type", "可参与度", "四维综合分", "情绪维度", "题材维度",
+                "资金维度", "消息维度", "选股理由", "风险提示"]
     picks = picks[[c for c in columns if c in picks.columns]].reset_index(drop=True)
+    if composite and not picks.empty:
+        try:
+            factor_rows = picks.assign(
+                trade_date=trade_date, mode=mode,
+                sentiment_dim=picks["情绪维度"], theme_dim=picks["题材维度"],
+                capital_dim=picks["资金维度"], news_dim=picks["消息维度"],
+                composite_score=picks["四维综合分"],
+                gate_factor=gate["factor"], gate_level=gate["level"],
+            )[["trade_date", "code", "name", "mode", "sentiment_dim", "theme_dim",
+               "capital_dim", "news_dim", "composite_score", "gate_factor", "gate_level"]]
+            db.save_df("factor_daily", factor_rows, trade_date=trade_date)
+        except Exception:  # noqa: BLE001 - 落库失败不阻断选股展示
+            pass
     return {"env": env, "picks": picks, "universe": int(len(df)),
             "mode": preset, "errors": errors}
 
