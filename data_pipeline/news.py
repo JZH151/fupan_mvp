@@ -179,7 +179,7 @@ def _news_sina() -> pd.DataFrame:
     })
 
 
-def fetch_news() -> pd.DataFrame:
+def _fetch_news_raw() -> pd.DataFrame:
     """并行聚合东方财富 / 财联社 / 同花顺 / 新浪快讯，返回标准化消息表。"""
     frames: list[pd.DataFrame] = []
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -200,6 +200,24 @@ def fetch_news() -> pd.DataFrame:
     out = out.drop_duplicates("title", keep="first")
     out["pub_time"] = pd.to_datetime(out["pub_time"], errors="coerce")
     return out.sort_values("pub_time", ascending=False).reset_index(drop=True)
+
+
+_NEWS_CACHE: dict[str, object] = {"date": "", "frame": None}
+
+
+def fetch_news(force: bool = False) -> pd.DataFrame:
+    """按自然日缓存当日新闻；同一日期内重复调用直接返回缓存副本。
+
+    新闻页需要新鲜快讯时传 force=True 强刷；选股等内部调用走缓存，
+    避免每次交互都重复拉取四路接口（约 5 秒）。
+    """
+    today = datetime.now().strftime("%Y-%m-%d")
+    if not force and _NEWS_CACHE["date"] == today and _NEWS_CACHE["frame"] is not None:
+        return _NEWS_CACHE["frame"].copy()  # type: ignore[union-attr]
+    frame = _fetch_news_raw()
+    _NEWS_CACHE["date"] = today
+    _NEWS_CACHE["frame"] = frame
+    return frame.copy()
 
 
 def tag_text(text: str) -> list[str]:

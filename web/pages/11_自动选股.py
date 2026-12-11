@@ -61,9 +61,17 @@ with st.spinner("正在按四维复合评分…" if composite else "正在按五
                     composite)
 
 # ---- 历史信号表现（与当前筛选此刻数对齐的回测） ----
-eval_result = evaluate_signals(mode=mode, max_picks=max_picks, strict=strict,
-                               exclude_yizi=exclude_yizi, tradable=tradable,
-                               composite=composite)
+@st.cache_data(ttl=1800, show_spinner=False)
+def _eval_cached(mode: str, max_picks: int, strict: bool, exclude_yizi: bool,
+                 tradable: bool, composite: bool) -> dict:
+    """历史信号评估约需 12 秒且仅随筛选参数变化；缓存 30 分钟避免每次交互重跑。"""
+    return evaluate_signals(mode=mode, max_picks=max_picks, strict=strict,
+                            exclude_yizi=exclude_yizi, tradable=tradable,
+                            composite=composite)
+
+
+with st.spinner("正在评估历史信号表现…"):
+    eval_result = _eval_cached(mode, max_picks, strict, exclude_yizi, tradable, composite)
 metrics = eval_result.get("metrics") or {}
 if metrics:
     h1, h2, h3, h4 = st.columns(4)
