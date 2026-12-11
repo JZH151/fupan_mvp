@@ -294,19 +294,24 @@ def color_chip(text: str, color: str) -> str:
     return f'<span class="chip" style="--chip:{color}">{text}</span>'
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def auto_refresh() -> dict:
-    """每次打开页面检查最新交易日。
+    """打开应用时自动联网检查并增量刷新到最新交易日。
 
-    只做轻量检查：有数据时用缓存的交易日判断，不阻塞页面渲染；
-    真正拉取数据由用户点「刷新最新」触发，或首次空库时初始化。
+    同一进程内 5 分钟缓存，避免页面切换/控件交互反复拉取；
+    失败时退回本地最新日期，不阻断页面。
     """
     dates = db.get_available_dates()
     if not dates:
         result = initialize()
     else:
-        # 有数据时不主动联网刷新，避免每次打开都卡在"正在检查…"
-        result = {"updated": False, "latest": dates[0], "dates": dates, "errors": []}
+        try:
+            result = refresh_latest(days=1, force=False)
+        except Exception as exc:  # noqa: BLE001 - 联网失败时沿用本地数据
+            result = {
+                "updated": False, "latest": dates[0], "dates": dates,
+                "errors": [f"自动检查最新交易日失败：{exc}"],
+            }
     try:
         from data_pipeline.sentiment import compute_all_sentiment
 
@@ -360,8 +365,10 @@ def sync_latest_data() -> None:
 
 def render_sidebar() -> str | None:
     """渲染交易日期控制与侧边栏，返回选中的交易日期。"""
+    refresh_info: dict = {}
     try:
-        auto_refresh()
+        with st.spinner("正在检查最新交易日…"):
+            refresh_info = auto_refresh()
     except Exception as exc:  # noqa: BLE001
         st.sidebar.error(f"数据检查失败：{exc}")
 
@@ -374,12 +381,24 @@ def render_sidebar() -> str | None:
 
     latest = dates[0]
     param_date = str(st.query_params.get("date", ""))
-    if param_date not in dates:
+    # 自动同步到新交易日时只强制跳转一次；之后尊重用户手动选择的历史日期
+    jump_key = f"auto_refresh_jumped:{refresh_info.get('latest', '')}"
+    if refresh_info.get("updated") and not st.session_state.get(jump_key):
+        param_date = latest
+        st.session_state[jump_key] = True
+        st.session_state["auto_refresh_note"] = f"已自动刷新到最新交易日 {latest}"
+    elif param_date not in dates:
         param_date = latest
     selected = param_date
     st.session_state["trade_date"] = selected
     st.query_params["date"] = selected
     ensure_metrics(selected)
+    auto_note = st.session_state.pop("auto_refresh_note", "")
+    if auto_note:
+        st.caption(auto_note)
+    refresh_errors = refresh_info.get("errors") or []
+    if refresh_errors:
+        st.sidebar.caption(f"自动同步告警：{str(refresh_errors)[:120]}")
 
     # 主区域日期条：手机端侧边栏收起时也能直接切换交易日
     recent = list(dict.fromkeys([selected] + dates[:3]))[:3]

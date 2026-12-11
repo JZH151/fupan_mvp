@@ -684,11 +684,29 @@ def initialize(
 # --------------------------------------------------------------------------- #
 @lru_cache(maxsize=1)
 def latest_market_date() -> str | None:
-    """用市场活跃度接口获取最近一个已收盘交易日（不依赖东方财富 push2）。
+    """获取最近一个已收盘交易日；多数据源依次兜底，进程内只联网一次。
 
-    进程内缓存 5 分钟：同一时段多页面切换不会重复联网。
+    顺序：涨停池探测(快、稳定) → 腾讯指数日线 → 市场活跃度接口。
+    避开东方财富指数日线接口（易被远端断连）。
     """
-    df = safe_call(ak.stock_market_activity_legu, tries=2)
+    # 首选：涨停池按日探测，从今天往前找最近有数据的工作日（约 1s）
+    cur = datetime.now().date()
+    for _ in range(8):
+        if cur.weekday() < 5:
+            pool = safe_call(ak.stock_zt_pool_em, date=cur.strftime("%Y%m%d"), tries=1)
+            if pool is not None and not pool.empty:
+                return cur.strftime("%Y-%m-%d")
+        cur -= timedelta(days=1)
+
+    # 备用 1：腾讯上证指数日线（不同厂商，避开单一源头被封）
+    index = safe_call(ak.stock_zh_index_daily_tx, symbol="sh000001", tries=1)
+    if index is not None and not index.empty and "date" in index.columns:
+        dates = pd.to_datetime(index["date"], errors="coerce").dropna()
+        if not dates.empty:
+            return dates.max().strftime("%Y-%m-%d")
+
+    # 备用 2：市场活跃度接口
+    df = safe_call(ak.stock_market_activity_legu, tries=1)
     if df is None or df.empty:
         return None
     kv = dict(zip(df["item"].astype(str), df["value"]))
