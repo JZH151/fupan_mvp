@@ -32,6 +32,11 @@ MODES: dict[str, dict] = {
     },
 }
 
+# 严格过滤阈值：经本地历史信号撮合验证（T 日收盘买、T+1 开盘卖、扣 0.1% 成本），
+# 三个条件在全模式×多 N 下一致提高胜率：缩量板抛压小、中小票次日溢价高、
+# 未炸板封单坚决；样本仅 7 个信号日，阈值可能随数据积累微调。
+STRICT_LIMITS = {"max_turnover": 8.0, "max_amount": 5e8, "max_breaks": 0}
+
 
 def _num(frame: pd.DataFrame, col: str, fill: float = 0.0) -> pd.Series:
     """安全取列并转数值，缺失列返回全 fill 值。"""
@@ -147,11 +152,13 @@ def select_stocks(
     mode: str = "综合评分",
     theme: str | None = None,
     max_picks: int = 20,
+    strict: bool = False,
 ) -> dict:
     """对指定交易日执行多因子选股。
 
     返回 dict：env（市场环境）、picks（候选池 DataFrame）、
     universe（候选池大小）、mode（生效的预设）、errors（告警列表）。
+    strict=True 时额外应用 STRICT_LIMITS 严格过滤。
     """
     errors: list[str] = []
     preset = MODES.get(mode, MODES["综合评分"])
@@ -227,6 +234,10 @@ def select_stocks(
         mask &= df["is_fanbao"] == 1
     if theme:
         mask &= df["main_theme"].astype(str) == theme
+    if strict:
+        mask &= _num(df, "turnover", 99.0) <= STRICT_LIMITS["max_turnover"]   # 缩量板抛压小
+        mask &= _num(df, "amount", 0.0) <= STRICT_LIMITS["max_amount"]        # 中小票次日溢价高
+        mask &= _num(df, "break_count", 0.0) <= STRICT_LIMITS["max_breaks"]   # 未炸板封单坚决
     picks = df[mask].copy()
 
     picks["封单额(亿)"] = (_num(picks, "seal_amount") / 1e8).round(2)
@@ -246,7 +257,8 @@ def select_stocks(
     picks["风险提示"] = [_risks(r, env) for r in picks.itertuples(index=False)]
 
     columns = ["code", "name", "lianban", "评分", "标签", "main_theme", "封单额(亿)",
-               "封成比(%)", "first_seal_time", "limit_type", "选股理由", "风险提示"]
+               "封成比(%)", "turnover", "amount", "break_count", "first_seal_time",
+               "limit_type", "选股理由", "风险提示"]
     picks = picks[[c for c in columns if c in picks.columns]].reset_index(drop=True)
     return {"env": env, "picks": picks, "universe": int(len(df)),
             "mode": preset, "errors": errors}

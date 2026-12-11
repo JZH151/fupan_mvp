@@ -15,7 +15,8 @@ st.set_page_config(page_title="自动选股 · fupan_mvp", page_icon="🎯", lay
                    initial_sidebar_state="auto")
 
 from data_pipeline import db
-from data_pipeline.selector import MODES, select_stocks
+from data_pipeline.selector import MODES, STRICT_LIMITS, select_stocks
+from data_pipeline.signal_eval import evaluate as evaluate_signals
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 
@@ -27,26 +28,48 @@ if not trade_date:
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def _picks(trade_date: str, mode: str, theme: str, exclude_yizi: bool, max_picks: int) -> dict:
+def _picks(trade_date: str, mode: str, theme: str, exclude_yizi: bool, max_picks: int,
+           strict: bool) -> dict:
     result = select_stocks(trade_date, mode=mode,
-                           theme=None if theme == "全部" else theme, max_picks=max_picks)
+                           theme=None if theme == "全部" else theme, max_picks=max_picks,
+                           strict=strict)
     if exclude_yizi and not result["picks"].empty:
         result["picks"] = result["picks"].query("limit_type != '一字板'").reset_index(drop=True)
     return result
 
 
 # ---- 筛选控件 ----
-c1, c2, c3, c4 = st.columns([1.4, 1.2, 1.2, 1])
+c1, c2, c3, c4, c5 = st.columns([1.4, 1.2, 1.2, 1, 1])
 mode = c1.selectbox("选股模式", list(MODES), index=0)
 heat = db.read_table("sector_heat", trade_date)
 theme_options = ["全部"] + list(heat.head(15)["board_name"].astype(str)) if not heat.empty else ["全部"]
 theme = c2.selectbox("主线题材", theme_options)
 max_picks = c3.slider("最多展示", 5, 30, 15, step=5)
 exclude_yizi = c4.checkbox("排除一字板", value=True, help="一字板次日通常无法买入")
+strict = c5.checkbox("严格过滤", value=True,
+                     help=f"历史验证高胜率规则：换手≤{STRICT_LIMITS['max_turnover']}%、"
+                          "成交额≤5亿、无炸板；小样本验证，可能随数据调整")
 st.caption(MODES[mode]["desc"])
 
 with st.spinner("正在按五因子评分…"):
-    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks)
+    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks, strict)
+
+# ---- 历史信号表现（与当前筛选此刻数对齐的回测） ----
+eval_result = evaluate_signals(mode=mode, max_picks=max_picks, strict=strict,
+                               exclude_yizi=exclude_yizi)
+metrics = eval_result.get("metrics") or {}
+if metrics:
+    h1, h2, h3, h4 = st.columns(4)
+    h1.metric("历史信号胜率", f"{metrics['win_rate'] * 100:.1f}%")
+    h2.metric("平均单笔", f"{metrics['avg_return'] * 100:+.2f}%")
+    h3.metric("盈亏比", "∞" if metrics["profit_factor"] == float("inf") else f"{metrics['profit_factor']:.2f}")
+    h4.metric("信号天数/成交", f"{metrics['signal_days']} 天 / {metrics['trade_count']} 笔")
+    st.caption(
+        "按当前模式/数量/一字板/严格过滤统计历史信号（T 日涨停收盘价买入、T+1 开盘价卖出、"
+        "扣 0.1% 成本，不含题材筛选）；样本较少仅作思路参考，不代表未来收益。"
+    )
+else:
+    st.caption("该模式暂无历史信号样本。")
 
 env = result.get("env") or {}
 picks = result["picks"]
