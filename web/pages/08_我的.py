@@ -64,8 +64,9 @@ pages = [
     ("/题材轮动", "🔄", "题材轮动", "跨日题材强度矩阵与板块联动"),
     ("/大数据", "📊", "大数据", "封单额、成交额与板块资金榜"),
     ("/连板梯队", "🪜", "连板梯队", "跨日连板推进、晋级率与断板反包"),
+    ("/情绪周期", "🌡️", "情绪周期", "市场温度、周期阶段与成因拆解"),
     ("/涨停池", "📋", "涨停池", "涨停明细、封单结构与涨停类型"),
-    ("/历史回测", "🕰️", "历史回测", "回看任意历史交易日的复盘结论"),
+    ("/历史回测", "🕰️", "历史回测", "策略信号、收益曲线与风险控制"),
     ("/分析框架", "🧭", "分析框架", "复盘清单与信号说明"),
 ]
 cards = "".join(
@@ -74,6 +75,17 @@ cards = "".join(
     for href, icon, label, desc in pages
 )
 st.markdown(f'<div class="entry-grid">{cards}</div>', unsafe_allow_html=True)
+
+st.markdown("### 数据质量")
+from data_pipeline.market_data import validate_data
+
+quality, issues = validate_data()
+st.dataframe(quality, use_container_width=True, hide_index=True)
+if issues:
+    for issue in issues:
+        st.caption(f"⚠ {issue}")
+else:
+    st.caption("核心数据表均有数据，未发现明显异常。")
 
 st.markdown("### 关于")
 st.caption(

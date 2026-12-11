@@ -210,7 +210,8 @@ THEME_CSS = """
       width: auto !important; min-width: 0 !important; flex: none !important;
     }}
     /* 四个指标时用 2×2，避免窄卡片把名称截断 */
-    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(4):last-child) {{
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(4):last-child),
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(5):last-child) {{
       grid-template-columns: repeat(2, 1fr) !important;
     }}
     .stMetric {{ padding: 8px 9px !important; }}
@@ -300,9 +301,17 @@ def auto_refresh() -> dict:
     """
     dates = db.get_available_dates()
     if not dates:
-        return initialize()
-    # 有数据时不主动联网刷新，避免每次打开都卡在"正在检查…"
-    return {"updated": False, "latest": dates[0], "dates": dates, "errors": []}
+        result = initialize()
+    else:
+        # 有数据时不主动联网刷新，避免每次打开都卡在"正在检查…"
+        result = {"updated": False, "latest": dates[0], "dates": dates, "errors": []}
+    try:
+        from data_pipeline.sentiment import compute_all_sentiment
+
+        compute_all_sentiment()
+    except Exception:  # noqa: BLE001 - 情绪指标缺失不应阻塞页面
+        pass
+    return result
 
 
 def ensure_metrics(trade_date: str) -> None:
@@ -330,7 +339,14 @@ def sync_latest_data() -> None:
         message = f"同步完成，复盘日已切换到 {latest}"
         errors = info.get("errors") if isinstance(info, dict) else None
         if errors:
-            message += f"；部分数据告警：{str(errors)[:160]}"
+            message += f"；复盘数据告警：{str(errors)[:120]}"
+        from data_pipeline.market_data import refresh_market_data
+
+        market = refresh_market_data()
+        if market.get("errors"):
+            message += f"；市场数据告警：{str(market['errors'])[:120]}"
+        else:
+            message += "；指数/宽度/情绪已更新"
     except Exception as exc:  # noqa: BLE001
         message = f"同步失败：{exc}"
     auto_refresh.clear()
@@ -453,6 +469,31 @@ def _overview(date: str) -> None:
         unsafe_allow_html=True,
     )
 
+    from data_pipeline.sentiment import PHASE_COLORS, load_sentiment
+
+    sentiment = load_sentiment(date)
+    if sentiment:
+        phase = str(sentiment.get("phase") or "—")
+        st.markdown(
+            "".join(
+                [
+                    color_chip(
+                        f"情绪温度 {float(sentiment.get('sentiment_score') or 0):.0f} · {phase}",
+                        PHASE_COLORS.get(phase, "#a855f7"),
+                    ),
+                    color_chip(
+                        f"赚钱效应 {(float(sentiment.get('continuity_rate') or 0) * 100):.1f}%",
+                        "#16b979",
+                    ),
+                    color_chip(
+                        f"炸板率 {(float(sentiment.get('break_rate') or 0) * 100):.1f}%",
+                        "#ff4d4f",
+                    ),
+                ]
+            ),
+            unsafe_allow_html=True,
+        )
+
     st.markdown("### 近期市场温度")
     dates = sorted(db.get_available_dates())[-15:]
     zt_counts, max_tiers = [], []
@@ -490,6 +531,29 @@ def _overview(date: str) -> None:
         yaxis2=dict(title="连板", overlaying="y", side="right", showgrid=False),
     )
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+    from data_pipeline.sentiment import sentiment_history
+
+    senti = sentiment_history().tail(15)
+    if not senti.empty:
+        st.markdown("### 情绪温度曲线")
+        sfig = go.Figure()
+        sfig.add_trace(
+            go.Scatter(
+                x=senti["trade_date"], y=senti["sentiment_score"],
+                mode="lines+markers", name="温度分",
+                line=dict(color="#b18cff", width=3), marker=dict(size=8, color="#ffb020"),
+                fill="tozeroy", fillcolor="rgba(177,140,255,0.10)",
+            )
+        )
+        sfig.update_layout(
+            template="plotly_dark", height=180, paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="#0e1117", margin=dict(l=20, r=20, t=12, b=30),
+            yaxis=dict(title="温度", range=[0, 100], gridcolor="#232a35"),
+            xaxis=dict(tickformat="%m-%d", gridcolor="#1b2230"),
+            showlegend=False,
+        )
+        st.plotly_chart(sfig, use_container_width=True, config={"displayModeBar": False})
 
 
 if __name__ == "__main__":

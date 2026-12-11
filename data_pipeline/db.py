@@ -197,6 +197,75 @@ SCHEMA: dict[str, str] = {
             heat_score   REAL,
             PRIMARY KEY (trade_date, board_name)
         )""",
+    "market_sentiment": """
+        CREATE TABLE IF NOT EXISTS market_sentiment (
+            trade_date      TEXT NOT NULL PRIMARY KEY,
+            zt_count        INTEGER,
+            dt_count        INTEGER,
+            max_lianban     INTEGER,
+            promotion_rate  REAL,
+            continuity_rate REAL,
+            break_rate      REAL,
+            premium_rate    REAL,
+            sentiment_score REAL,
+            phase           TEXT,
+            note            TEXT,
+            updated_at      TEXT
+        )""",
+    "index_daily": """
+        CREATE TABLE IF NOT EXISTS index_daily (
+            trade_date TEXT NOT NULL,
+            symbol     TEXT NOT NULL,
+            open       REAL,
+            high       REAL,
+            low        REAL,
+            close      REAL,
+            pct        REAL,
+            amount     REAL,
+            ma20       REAL,
+            ma60       REAL,
+            PRIMARY KEY (trade_date, symbol)
+        )""",
+    "market_breadth": """
+        CREATE TABLE IF NOT EXISTS market_breadth (
+            trade_date      TEXT NOT NULL PRIMARY KEY,
+            up_count        INTEGER,
+            down_count      INTEGER,
+            flat_count      INTEGER,
+            limit_up_count  INTEGER,
+            limit_down_count INTEGER,
+            amount_total    REAL,
+            source          TEXT
+        )""",
+    "stock_daily": """
+        CREATE TABLE IF NOT EXISTS stock_daily (
+            trade_date TEXT NOT NULL,
+            code       TEXT NOT NULL,
+            name       TEXT,
+            open       REAL,
+            high       REAL,
+            low        REAL,
+            close      REAL,
+            prev_close REAL,
+            pct        REAL,
+            volume     REAL,
+            amount     REAL,
+            turnover   REAL,
+            adj        TEXT NOT NULL DEFAULT 'qfq',
+            PRIMARY KEY (trade_date, code, adj)
+        )""",
+    "backtest_result": """
+        CREATE TABLE IF NOT EXISTS backtest_result (
+            trade_date TEXT NOT NULL,
+            strategy   TEXT NOT NULL,
+            total_return REAL,
+            win_rate   REAL,
+            profit_factor REAL,
+            max_drawdown REAL,
+            trade_count INTEGER,
+            payload    TEXT,
+            PRIMARY KEY (trade_date, strategy)
+        )""",
     "meta": """
         CREATE TABLE IF NOT EXISTS meta (
             key   TEXT PRIMARY KEY,
@@ -218,13 +287,19 @@ PK: dict[str, tuple[str, ...]] = {
     "tier_event": ("trade_date", "code", "event"),
     "promotion": ("trade_date", "from_board"),
     "sector_heat": ("trade_date", "board_name"),
+    "market_sentiment": ("trade_date",),
+    "index_daily": ("trade_date", "symbol"),
+    "market_breadth": ("trade_date",),
+    "stock_daily": ("trade_date", "code", "adj"),
+    "backtest_result": ("trade_date", "strategy"),
     "meta": ("key",),
 }
 
 DATE_PARTITIONED = {
     "daily_quote", "zt_pool", "prev_zt_pool", "zb_pool", "concept_board",
     "concept_board_daily", "limit_up", "board_tier", "tier_event",
-    "promotion", "sector_heat",
+    "promotion", "sector_heat", "market_sentiment", "index_daily",
+    "market_breadth", "stock_daily", "backtest_result",
 }
 
 
