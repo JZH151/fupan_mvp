@@ -37,6 +37,13 @@ MODES: dict[str, dict] = {
 # 未炸板封单坚决；样本仅 7 个信号日，阈值可能随数据积累微调。
 STRICT_LIMITS = {"max_turnover": 8.0, "max_amount": 5e8, "max_breaks": 0}
 
+# 可参与口径：只保留 T 日收盘时"实盘大概率买得到"的票——
+# 非一字板、首封在 9:30~10:30 的黄金窗口（排除竞价秒板与尾盘偷袭）、
+# 封单/成交额比不过厚（排得进）、炸板不超过 1 次。
+# 本地样本：换手板 9:30~10:00 封板次日胜率约 81%，是可参与区间的最高带。
+TRADABLE_LIMITS = {"min_seal_min": 570, "max_seal_min": 630,
+                   "max_seal_amount_ratio": 1.5, "max_breaks": 1}
+
 
 def _num(frame: pd.DataFrame, col: str, fill: float = 0.0) -> pd.Series:
     """安全取列并转数值，缺失列返回全 fill 值。"""
@@ -153,12 +160,14 @@ def select_stocks(
     theme: str | None = None,
     max_picks: int = 20,
     strict: bool = False,
+    tradable: bool = False,
 ) -> dict:
     """对指定交易日执行多因子选股。
 
     返回 dict：env（市场环境）、picks（候选池 DataFrame）、
     universe（候选池大小）、mode（生效的预设）、errors（告警列表）。
-    strict=True 时额外应用 STRICT_LIMITS 严格过滤。
+    strict=True 时额外应用 STRICT_LIMITS 严格过滤；
+    tradable=True 时额外应用 TRADABLE_LIMITS 可参与过滤。
     """
     errors: list[str] = []
     preset = MODES.get(mode, MODES["综合评分"])
@@ -238,10 +247,19 @@ def select_stocks(
         mask &= _num(df, "turnover", 99.0) <= STRICT_LIMITS["max_turnover"]   # 缩量板抛压小
         mask &= _num(df, "amount", 0.0) <= STRICT_LIMITS["max_amount"]        # 中小票次日溢价高
         mask &= _num(df, "break_count", 0.0) <= STRICT_LIMITS["max_breaks"]   # 未炸板封单坚决
+    if tradable:
+        seal_min = df["first_seal_time"].map(_seal_minutes) if "first_seal_time" in df.columns else pd.Series(np.nan, index=df.index)
+        seal_amount_ratio = _num(df, "seal_amount") / _num(df, "amount", 0.0).replace(0, np.nan)
+        mask &= _num(df, "is_yizi", 0.0).astype(int) == 0                     # 一字板买不到
+        mask &= seal_min.gt(TRADABLE_LIMITS["min_seal_min"])                   # 排除竞价秒板
+        mask &= seal_min.le(TRADABLE_LIMITS["max_seal_min"])                   # 排除尾盘偷袭板
+        mask &= seal_amount_ratio <= TRADABLE_LIMITS["max_seal_amount_ratio"]  # 封单不过厚，排得进
+        mask &= _num(df, "break_count", 0.0) <= TRADABLE_LIMITS["max_breaks"]  # 烂板剔除
     picks = df[mask].copy()
 
     picks["封单额(亿)"] = (_num(picks, "seal_amount") / 1e8).round(2)
     picks["封成比(%)"] = (_num(picks, "seal_ratio") * 100).round(2)
+    picks["可参与度"] = [_tradable_level(r) for r in picks.itertuples(index=False)]
     picks = picks.sort_values(
         ["评分", "seal_amount", "lianban"], ascending=[False, False, False]
     ).head(max_picks)
@@ -256,9 +274,9 @@ def select_stocks(
     ]
     picks["风险提示"] = [_risks(r, env) for r in picks.itertuples(index=False)]
 
-    columns = ["code", "name", "lianban", "评分", "标签", "main_theme", "封单额(亿)",
-               "封成比(%)", "turnover", "amount", "break_count", "first_seal_time",
-               "limit_type", "选股理由", "风险提示"]
+    columns = ["code", "name", "lianban", "评分", "标签", "主线题材", "封单额(亿)",
+                "封成比(%)", "turnover", "amount", "break_count", "first_seal_time",
+                "limit_type", "可参与度", "选股理由", "风险提示"]
     picks = picks[[c for c in columns if c in picks.columns]].reset_index(drop=True)
     return {"env": env, "picks": picks, "universe": int(len(df)),
             "mode": preset, "errors": errors}
@@ -317,3 +335,23 @@ def _risks(row, env: dict) -> str:
     if env.get("score") is not None and env["score"] < 30:
         risks.append("市场冰点，整体降低仓位")
     return "；".join(risks) or "—"
+
+
+def _tradable_level(row) -> str:
+    """可参与度分级：A·可参与 / B·可关注 / C·仅观察。
+    A=非一字、9:30~10:30 首封、封单额/成交额≤1.5；C=一字或秒板或尾盘板，实盘基本排不上。
+    """
+    if int(getattr(row, "is_yizi", 0) or 0) == 1:
+        return "C·仅观察(一字)"
+    seal_min = _seal_minutes(str(getattr(row, "first_seal_time", "") or ""))
+    amount = float(getattr(row, "amount", 0) or 0)
+    seal_ratio_amt = float(getattr(row, "seal_amount", 0) or 0) / amount if amount else 9.9
+    if seal_min is None or seal_min <= 570:
+        return "C·仅观察(竞价秒板)"
+    if seal_min > 840:
+        return "C·仅观察(尾盘板)"
+    if int(getattr(row, "break_count", 0) or 0) >= 2:
+        return "C·仅观察(炸板过多)"
+    if seal_min <= 630 and seal_ratio_amt <= 1.5:
+        return "A·可参与"
+    return "B·可关注"

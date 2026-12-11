@@ -29,10 +29,10 @@ if not trade_date:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _picks(trade_date: str, mode: str, theme: str, exclude_yizi: bool, max_picks: int,
-           strict: bool) -> dict:
+           strict: bool, tradable: bool) -> dict:
     result = select_stocks(trade_date, mode=mode,
                            theme=None if theme == "全部" else theme, max_picks=max_picks,
-                           strict=strict)
+                           strict=strict, tradable=tradable)
     if exclude_yizi and not result["picks"].empty:
         result["picks"] = result["picks"].query("limit_type != '一字板'").reset_index(drop=True)
     return result
@@ -46,30 +46,33 @@ theme_options = ["全部"] + list(heat.head(15)["board_name"].astype(str)) if no
 theme = c2.selectbox("主线题材", theme_options)
 max_picks = c3.slider("最多展示", 5, 30, 15, step=5)
 exclude_yizi = c4.checkbox("排除一字板", value=True, help="一字板次日通常无法买入")
-strict = c5.checkbox("严格过滤", value=True,
-                     help=f"历史验证高胜率规则：换手≤{STRICT_LIMITS['max_turnover']}%、"
-                          "成交额≤5亿、无炸板；小样本验证，可能随数据调整")
+tradable = c5.checkbox("只看可参与", value=True,
+                       help="只保留 9:30~10:30 首封、封单不过厚、非一字的换手板，"
+                            "次日实盘大概率买得到；连板股多为秒板/一字会被滤除")
+strict = st.checkbox("叠加严格过滤（换手≤8%·成交额≤5亿·无炸板）", value=False,
+                     help="进一步提纯胜率，代价是信号天数更少；小样本验证，可能随数据调整")
 st.caption(MODES[mode]["desc"])
 
 with st.spinner("正在按五因子评分…"):
-    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks, strict)
+    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks, strict, tradable)
 
 # ---- 历史信号表现（与当前筛选此刻数对齐的回测） ----
 eval_result = evaluate_signals(mode=mode, max_picks=max_picks, strict=strict,
-                               exclude_yizi=exclude_yizi)
+                               exclude_yizi=exclude_yizi, tradable=tradable)
 metrics = eval_result.get("metrics") or {}
 if metrics:
     h1, h2, h3, h4 = st.columns(4)
-    h1.metric("历史信号胜率", f"{metrics['win_rate'] * 100:.1f}%")
+    label = "可参与口径胜率" if tradable else "历史信号胜率"
+    h1.metric(label, f"{metrics['win_rate'] * 100:.1f}%")
     h2.metric("平均单笔", f"{metrics['avg_return'] * 100:+.2f}%")
     h3.metric("盈亏比", "∞" if metrics["profit_factor"] == float("inf") else f"{metrics['profit_factor']:.2f}")
     h4.metric("信号天数/成交", f"{metrics['signal_days']} 天 / {metrics['trade_count']} 笔")
     st.caption(
-        "按当前模式/数量/一字板/严格过滤统计历史信号（T 日涨停收盘价买入、T+1 开盘价卖出、"
+        "按当前模式/数量/一字板/可参与/严格过滤统计历史信号（T 日涨停收盘价买入、T+1 开盘价卖出、"
         "扣 0.1% 成本，不含题材筛选）；样本较少仅作思路参考，不代表未来收益。"
     )
 else:
-    st.caption("该模式暂无历史信号样本。")
+    st.caption("该模式在当前过滤下暂无历史信号样本。")
 
 env = result.get("env") or {}
 picks = result["picks"]
@@ -111,13 +114,15 @@ table = picks.rename(columns={
     "code": "代码", "name": "名称", "lianban": "连板", "main_theme": "主线题材",
     "first_seal_time": "首次封板", "limit_type": "涨停类型",
 })
+if "主线题材" not in table.columns:
+    table["主线题材"] = "—"
 table["首次封板"] = table["首次封板"].astype(str).replace("", "—")
 for col in ("选股理由", "风险提示"):
     if col not in table.columns:
         table[col] = "—"
 table = table.fillna("—")
 cols = ["代码", "名称", "连板", "评分", "标签", "主线题材", "封单额(亿)",
-        "首次封板", "涨停类型", "选股理由", "风险提示"]
+        "首次封板", "涨停类型", "可参与度", "选股理由", "风险提示"]
 selected = st.dataframe(
     table[cols],
     use_container_width=True,
