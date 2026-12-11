@@ -170,3 +170,32 @@ def bar_list(items: Sequence[dict]) -> str:
             "</div>"
         )
     return f'<div class="bar-list">{"".join(out)}</div>'
+
+
+def num_list(items: Sequence[dict]) -> str:
+    """纯数字榜单（不带条形）：items 需含 label/value，可选 sub、badge、code、badge_color。"""
+    out = []
+    for i, item in enumerate(items, start=1):
+        badge = item.get("badge", "")
+        badge_html = (
+            f'<span class="bar-badge" style="--badge:{_esc(item.get("badge_color", "#6c4bd8"))}">'
+            f"{_esc(badge)}</span>"
+            if badge
+            else ""
+        )
+        label = item.get("label", "")
+        if item.get("code"):
+            label_html = stock_link(item["code"], label)
+        else:
+            label_html = _esc(label)
+        out.append(
+            '<div class="bar-row">'
+            f'<div class="bar-rank">{i}</div>'
+            '<div class="bar-body">'
+            f'<div class="bar-label">{label_html}'
+            f'<span class="bar-sub">{_esc(item.get("sub", ""))}</span>{badge_html}</div>'
+            "</div>"
+            f'<div class="bar-value">{_esc(item.get("value", ""))}</div>'
+            "</div>"
+        )
+    return f'<div class="bar-list">{"".join(out)}</div>'

@@ -1,4 +1,4 @@
-"""大数据页面：涨停资金强度（封单额 / 成交额 / 板块资金）条形榜。"""
+"""大数据页面：涨停资金强度（封单额 / 成交额 / 板块资金）数字榜。"""
 from __future__ import annotations
 
 import sys
@@ -18,7 +18,7 @@ from data_pipeline.board_tier import load_board_tier
 from data_pipeline.limit_up import load_limit_up
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.kline_chart import render_kline
-from web.components.ui import bar_list
+from web.components.ui import num_list
 
 
 def _clean(name: object) -> str:
@@ -85,14 +85,13 @@ st.caption("当前数据源未提供 DDE 大单净额，这里用涨停封单额
 st.markdown("### 个股封单额 TOP 10")
 top_seal = limit_up.sort_values("封单(亿)", ascending=False).head(10)
 st.markdown(
-    bar_list(
+    num_list(
         [
             {
                 "label": str(row["name"]),
                 "code": str(row["code"]),
                 "sub": str(row["code"]),
                 "value": f"{row['封单(亿)']:.2f} 亿",
-                "ratio": row["封单(亿)"],
                 "badge": f"{int(row['连板'])} 连板" if int(row["连板"]) > 1 else "首板",
                 "badge_color": "#d9534f" if int(row["连板"]) > 1 else "#6c4bd8",
             }
@@ -105,15 +104,13 @@ st.markdown(
 st.markdown("### 个股成交额 TOP 10")
 top_amount = limit_up.sort_values("成交额(亿)", ascending=False).head(10)
 st.markdown(
-    bar_list(
+    num_list(
         [
             {
                 "label": str(row["name"]),
                 "code": str(row["code"]),
                 "sub": str(row["code"]),
                 "value": f"{row['成交额(亿)']:.2f} 亿",
-                "ratio": row["成交额(亿)"],
-                "color": "#4aa3df",
                 "badge": f"{float(row['pct']):+.2f}%",
                 "badge_color": "#c0392b" if float(row["pct"]) >= 0 else "#1e9e6a",
             }
@@ -137,14 +134,12 @@ else:
         .reset_index()
     )
     st.markdown(
-        bar_list(
+        num_list(
             [
                 {
                     "label": str(row["主线"]),
                     "sub": f"{int(row['家数'])} 只",
                     "value": f"{row['封单']:.2f} 亿",
-                    "ratio": row["封单"],
-                    "color": "#e8833a",
                 }
                 for _, row in grouped.iterrows()
             ]

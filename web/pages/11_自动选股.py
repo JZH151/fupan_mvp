@@ -17,7 +17,7 @@ st.set_page_config(page_title="自动选股 · fupan_mvp", page_icon="🎯", lay
 from data_pipeline import db
 from data_pipeline.selector import MODES, STRICT_LIMITS, select_stocks
 from data_pipeline.signal_eval import evaluate as evaluate_signals
-from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
+from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 
 apply_theme("home")
@@ -168,7 +168,7 @@ selected = st.dataframe(
         "代码": st.column_config.TextColumn(width="small"),
         "评分": progress_column("评分", "#a855f7", max_value=100),
         "四维综合分": progress_column("四维综合分", "#2f6fed", max_value=100),
-        "封单额(亿)": bar_column("封单额(亿)", "#ff4d4f"),
+        "封单额(亿)": st.column_config.NumberColumn(format="%.2f"),
         "选股理由": st.column_config.TextColumn(width="large"),
         "风险提示": st.column_config.TextColumn(width="medium"),
     },
