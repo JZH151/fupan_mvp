@@ -71,7 +71,8 @@ def compute_sentiment(trade_date: str) -> dict:
     premium_rate = None
     breadth = db.read_table("market_breadth", trade_date)
     if not breadth.empty and "limit_down_count" in breadth.columns:
-        dt_count = int(pd.to_numeric(breadth.iloc[0]["limit_down_count"], errors="coerce").fillna(0))
+        dt_value = pd.to_numeric(breadth.iloc[0]["limit_down_count"], errors="coerce")
+        dt_count = int(dt_value) if pd.notna(dt_value) else 0
     else:
         dt_count = None
 

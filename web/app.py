@@ -249,6 +249,7 @@ NAV_ITEMS = [
     ("bigdata", "📊", "大数据", "/大数据"),
     ("tier", "🪜", "连板梯队", "/连板梯队"),
     ("sentiment", "🌡️", "情绪", "/情绪周期"),
+    ("picker", "🎯", "选股", "/自动选股"),
     ("me", "👤", "我", "/我的"),
 ]
 
@@ -430,6 +431,7 @@ def render_sidebar() -> str | None:
                 color_chip("消息面", "#2f6fed"), color_chip("情绪周期", "#16b979"),
                 color_chip("题材轮动", "#a855f7"), color_chip("大数据", "#ffb020"),
                 color_chip("连板梯队", "#ff4d4f"), color_chip("历史回测", "#36d1dc"),
+                color_chip("自动选股", "#ff7a45"),
             ]
         ),
         unsafe_allow_html=True,

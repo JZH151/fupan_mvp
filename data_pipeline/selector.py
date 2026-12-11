@@ -1,0 +1,307 @@
+"""自动选股：基于当日收盘数据的多因子综合打分，输出可参与候选池。
+
+只用 T 日收盘后的数据，不读取未来信息；与回测模块共用本地复盘表，
+因此选股结果可以直接作为盘后人工复核的候选清单。
+五个因子：连板地位(25) + 封单强度(25) + 题材热度(20) + 封板质量(20) + 市场情绪(10)。
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from data_pipeline import db
+
+WEIGHTS = {"地位": 25, "封单": 25, "题材": 20, "质量": 20, "情绪": 10}
+
+MODES: dict[str, dict] = {
+    "综合评分": {
+        "min_board": 1, "max_board": 10, "fanbao_only": False,
+        "desc": "全部涨停股按五因子评分排序，兼顾高度、封单与题材",
+    },
+    "强势首板": {
+        "min_board": 1, "max_board": 1, "fanbao_only": False,
+        "desc": "只保留首板次日具备高溢价预期的强势封板，规避高位分歧",
+    },
+    "连板晋级": {
+        "min_board": 2, "max_board": 10, "fanbao_only": False,
+        "desc": "2 板及以上个股，跟随市场晋级主线，注意仓位随高度递减",
+    },
+    "低位反包": {
+        "min_board": 1, "max_board": 10, "fanbao_only": True,
+        "desc": "断板后重新涨停的反包股，博弈资金回流，控制单一持仓",
+    },
+}
+
+
+def _num(frame: pd.DataFrame, col: str, fill: float = 0.0) -> pd.Series:
+    """安全取列并转数值，缺失列返回全 fill 值。"""
+    if col not in frame.columns:
+        return pd.Series(fill, index=frame.index)
+    return pd.to_numeric(frame[col], errors="coerce").fillna(fill)
+
+
+def _rank_pct(values: pd.Series) -> pd.Series:
+    """0~1 排名百分位；全同值时返回 0，避免把无差异数据当成强弱。"""
+    if values.nunique(dropna=False) <= 1:
+        return pd.Series(0.0, index=values.index)
+    return values.rank(pct=True)
+
+
+def _seal_minutes(text: str | float) -> float | None:
+    """解析首次封板时间为「当日分钟数」；支持 HH:MM:SS 与 HHMMSS 两种格式。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    parts = raw.split(":")
+    try:
+        if len(parts) >= 2:
+            hour, minute = int(parts[0]), int(parts[1])
+        elif len(raw) >= 4:
+            hour, minute = int(raw[:2]), int(raw[2:4])
+        else:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return hour * 60 + minute
+
+
+def _position_score(lianban: pd.Series, fanbao: pd.Series) -> pd.Series:
+    """连板地位分：3~4 板最高，2 板次之，首板再次，5 板以上高位衰减；断板反包小幅加成。"""
+    table = {1: 18.0, 2: 22.0, 3: 25.0, 4: 25.0}
+    base = lianban.map(lambda b: table.get(b, 12.0 if b >= 5 else 5.0))
+    return (base + fanbao.astype(float) * 3.0).clip(0, 25.0)
+
+
+def _seal_score(seal_amount: pd.Series, seal_ratio: pd.Series) -> pd.Series:
+    """封单强度分：当日封单额排名(20) + 封单/流通比(5，封成比 10% 满分)。"""
+    rank_part = _rank_pct(seal_amount) * 20.0
+    ratio_part = (seal_ratio.clip(lower=0) / 0.10).clip(0, 1) * 5.0
+    return rank_part + ratio_part
+
+
+def _theme_score(heat: pd.Series, top_theme: pd.Series, is_leader: pd.Series) -> pd.Series:
+    """题材热度分：所属题材热度排名(15) + 是否题材龙头(5)。"""
+    rank_part = _rank_pct(heat) * 15.0
+    return rank_part + (top_theme.astype(float) * 3.0 + is_leader.astype(float) * 2.0)
+
+
+def _quality_score(first_seal: pd.Series, break_count: pd.Series, is_yizi: pd.Series) -> pd.Series:
+    """封板质量分：封板时间早晚(10) + 未炸板(5) + 可参与性，一字板不可参与计 0(5)。"""
+    minutes = first_seal.map(_seal_minutes)
+
+    def time_part(m: float | None) -> float:
+        if m is None or (isinstance(m, float) and np.isnan(m)):
+            return 2.0
+        if m <= 10 * 60:
+            return 10.0
+        if m <= 11 * 60 + 30:
+            return 7.0
+        if m <= 13 * 60 + 30:
+            return 4.0
+        return 2.0
+
+    time_scores = minutes.map(time_part)
+    break_scores = (5.0 - (break_count.clip(lower=0) * 2.0)).clip(lower=0)
+    tradable = np.where(is_yizi.astype(bool), 0.0, 5.0)
+    return time_scores + break_scores + tradable
+
+
+def _market_env(trade_date: str) -> dict:
+    """市场环境：情绪指标为主，广度指标兜底；读失败不抛异常。"""
+    env: dict = {"trade_date": trade_date, "score": None, "phase": "—",
+                 "zt_count": 0, "max_lianban": 0, "promotion_rate": None, "note": ""}
+    try:
+        from data_pipeline.sentiment import load_sentiment
+
+        s = load_sentiment(trade_date)
+        if s:
+            env["score"] = float(s.get("sentiment_score") or 0)
+            env["phase"] = str(s.get("phase") or "—")
+            env["zt_count"] = int(s.get("zt_count") or 0)
+            env["max_lianban"] = int(s.get("max_lianban") or 0)
+            env["promotion_rate"] = _as_float(s.get("promotion_rate"))
+    except Exception:  # noqa: BLE001 - 情绪缺失不应阻断选股
+        pass
+    try:
+        breadth = db.read_table("market_breadth", trade_date)
+        if not breadth.empty:
+            env["up_count"] = int(breadth["up_count"].iloc[0] or 0)
+            env["down_count"] = int(breadth["down_count"].iloc[0] or 0)
+    except Exception:  # noqa: BLE001
+        pass
+    return env
+
+
+def _as_float(value) -> float | None:
+    try:
+        if value is None or (isinstance(value, float) and np.isnan(value)):
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def select_stocks(
+    trade_date: str,
+    *,
+    mode: str = "综合评分",
+    theme: str | None = None,
+    max_picks: int = 20,
+) -> dict:
+    """对指定交易日执行多因子选股。
+
+    返回 dict：env（市场环境）、picks（候选池 DataFrame）、
+    universe（候选池大小）、mode（生效的预设）、errors（告警列表）。
+    """
+    errors: list[str] = []
+    preset = MODES.get(mode, MODES["综合评分"])
+
+    limit_up = db.read_table("limit_up", trade_date)
+    if limit_up.empty:
+        # 直接打开子页面时兜底补算一次
+        try:
+            from data_pipeline.limit_up import compute_limit_up
+
+            compute_limit_up(trade_date)
+            limit_up = db.read_table("limit_up", trade_date)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"涨停池补算失败：{exc}")
+    if limit_up.empty:
+        return {"env": _market_env(trade_date), "picks": pd.DataFrame(),
+                "universe": 0, "mode": preset, "errors": errors + ["该交易日暂无涨停池数据"]}
+
+    tier = db.read_table("board_tier", trade_date)
+    if tier.empty:
+        try:
+            from data_pipeline.board_tier import compute_board_tier
+
+            compute_board_tier(trade_date)
+            tier = db.read_table("board_tier", trade_date)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"连板梯队补算失败：{exc}")
+    heat = db.read_table("sector_heat", trade_date)
+
+    df = limit_up.merge(
+        tier[["code", "lianban", "main_theme", "is_fanbao"]], on="code", how="left"
+    )
+    df["lianban"] = _num(df, "lianban", 1).astype(int)
+    df["is_fanbao"] = _num(df, "is_fanbao", 0).astype(int)
+    df["main_theme"] = df["main_theme"].fillna("").replace("", np.nan)
+    df["main_theme"] = df["main_theme"].fillna(df["industry"].fillna("—"))
+
+    heat_map = {}
+    if not heat.empty:
+        for board, score in zip(heat["board_name"], _num(heat, "heat_score")):
+            heat_map[str(board)] = float(score)
+    leader_map = {}
+    if not heat.empty:
+        for board, leader in zip(heat["board_name"], heat["leader_code"]):
+            if str(leader or ""):
+                leader_map[str(leader)] = str(board)
+    top_themes = set(heat.head(3)["board_name"].astype(str)) if not heat.empty else set()
+
+    df["heat"] = df["main_theme"].map(lambda t: heat_map.get(str(t), np.nan))
+    df["theme_heat_score"] = df["heat"].fillna(df["heat"].median() if df["heat"].notna().any() else 0.0)
+    df["is_top_theme"] = df["main_theme"].map(lambda t: str(t) in top_themes).astype(int)
+    df["is_leader"] = df["code"].map(lambda c: 1 if leader_map.get(str(c)) else 0)
+
+    # ---- 五因子打分 ----
+    score = pd.DataFrame(index=df.index)
+    score["地位分"] = _position_score(_num(df, "lianban", 1), df["is_fanbao"])
+    score["封单分"] = _seal_score(_num(df, "seal_amount"), _num(df, "seal_ratio"))
+    score["题材分"] = _theme_score(df["theme_heat_score"], df["is_top_theme"], df["is_leader"])
+    score["质量分"] = _quality_score(
+        df["first_seal_time"] if "first_seal_time" in df.columns else pd.Series("", index=df.index),
+        _num(df, "break_count"), _num(df, "is_yizi"),
+    )
+    env = _market_env(trade_date)
+    sentiment_bonus = (env["score"] or 0.0) / 100.0 * WEIGHTS["情绪"]
+    score["情绪分"] = sentiment_bonus
+
+    df = df.join(score)
+    df["评分"] = score.sum(axis=1).round(1)
+
+    # ---- 模式与主题筛选 ----
+    mask = (_num(df, "lianban", 1) >= preset["min_board"]) & (_num(df, "lianban", 1) <= preset["max_board"])
+    if preset["fanbao_only"]:
+        mask &= df["is_fanbao"] == 1
+    if theme:
+        mask &= df["main_theme"].astype(str) == theme
+    picks = df[mask].copy()
+
+    picks["封单额(亿)"] = (_num(picks, "seal_amount") / 1e8).round(2)
+    picks["封成比(%)"] = (_num(picks, "seal_ratio") * 100).round(2)
+    picks = picks.sort_values(
+        ["评分", "seal_amount", "lianban"], ascending=[False, False, False]
+    ).head(max_picks)
+
+    picks["标签"] = [
+        _labels(int(r.lianban), str(r.main_theme), float(r.seal_amount), bool(r.is_fanbao),
+                int(r.is_top_theme), int(r.is_leader))
+        for r in picks.itertuples(index=False)
+    ]
+    picks["选股理由"] = [
+        _reasons(r, env) for r in picks.itertuples(index=False)
+    ]
+    picks["风险提示"] = [_risks(r, env) for r in picks.itertuples(index=False)]
+
+    columns = ["code", "name", "lianban", "评分", "标签", "main_theme", "封单额(亿)",
+               "封成比(%)", "first_seal_time", "limit_type", "选股理由", "风险提示"]
+    picks = picks[[c for c in columns if c in picks.columns]].reset_index(drop=True)
+    return {"env": env, "picks": picks, "universe": int(len(df)),
+            "mode": preset, "errors": errors}
+
+
+def _labels(lianban: int, theme: str, seal_amount: float, fanbao: bool,
+            is_top_theme: int, is_leader: int) -> str:
+    labels: list[str] = []
+    if is_leader:
+        labels.append("题材龙头")
+    if fanbao:
+        labels.append("断板反包")
+    if lianban >= 3 and is_top_theme:
+        labels.append("主线高度")
+    elif lianban == 2 and is_top_theme:
+        labels.append("主线连板")
+    elif lianban == 1 and seal_amount > 0:
+        labels.append("强势首板")
+    return "·".join(labels[:2]) or "封板达标"
+
+
+def _reasons(row, env: dict) -> str:
+    reasons: list[str] = []
+    lianban = int(getattr(row, "lianban", 1) or 1)
+    reasons.append(f"{lianban} 连板" if lianban >= 2 else "首板涨停")
+    theme = str(getattr(row, "main_theme", "") or "")
+    if theme and not theme.startswith("行业·"):
+        reasons.append(f"主线题材「{theme}」")
+    seal = float(getattr(row, "seal_amount", 0) or 0) / 1e8
+    if seal >= 1:
+        reasons.append(f"封单 {seal:.2f} 亿")
+    minutes = _seal_minutes(getattr(row, "first_seal_time", ""))
+    if minutes is not None and minutes <= 10 * 60:
+        text = str(getattr(row, "first_seal_time", "") or "")
+        reasons.append(f"早盘封板({text.split(':')[0]}:{text.split(':')[1]})" if ":" in text else "早盘封板")
+    if int(getattr(row, "break_count", 0) or 0) == 0:
+        reasons.append("未炸板")
+    if env.get("phase") and env.get("score") is not None:
+        reasons.append(f"情绪{env['phase']}")
+    return "；".join(reasons)
+
+
+def _risks(row, env: dict) -> str:
+    risks: list[str] = []
+    lianban = int(getattr(row, "lianban", 1) or 1)
+    if lianban >= 5:
+        risks.append(f"{lianban} 板高位，注意分歧回落")
+    if int(getattr(row, "is_yizi", 0) or 0) == 1:
+        risks.append("一字板，次日可能无法买入")
+    breaks = int(getattr(row, "break_count", 0) or 0)
+    if breaks > 0:
+        risks.append(f"盘中炸板 {breaks} 次，注意反复")
+    theme = str(getattr(row, "main_theme", "") or "")
+    if theme.startswith("行业·"):
+        risks.append("概念数据缺失，仅按行业归类")
+    if env.get("score") is not None and env["score"] < 30:
+        risks.append("市场冰点，整体降低仓位")
+    return "；".join(risks) or "—"
