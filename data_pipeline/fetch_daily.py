@@ -686,9 +686,14 @@ def initialize(
 def latest_market_date() -> str | None:
     """获取最近一个已收盘交易日；多数据源依次兜底，进程内只联网一次。
 
-    顺序：涨停池探测(快、稳定) → 腾讯指数日线 → 市场活跃度接口。
+    顺序：本地已有当日数据(免联网) → 涨停池探测(快、稳定) → 腾讯指数日线 → 市场活跃度接口。
     避开东方财富指数日线接口（易被远端断连）。
     """
+    today = datetime.now().strftime("%Y-%m-%d")
+    local_dates = db.get_available_dates()
+    if local_dates and local_dates[0] >= today:
+        return today
+
     # 首选：涨停池按日探测，从今天往前找最近有数据的工作日（约 1s）
     cur = datetime.now().date()
     for _ in range(8):
@@ -746,10 +751,14 @@ def refresh_latest(days: int | None = None, force: bool = False, progress: Progr
     from data_pipeline.sector_heat import compute_sector_heat
 
     errors: list[str] = []
+    written: list[str] = []
     for trade_date in new_dates:
         _emit(progress, f"正在刷新 {trade_date} 的涨停与梯队数据…")
         zt = fetch_zt_pool(trade_date)
         if zt.empty:
+            # 仅对最新交易日告警；更早的周末/节假日空数据属正常
+            if trade_date == latest:
+                errors.append(f"{trade_date} 涨停池为空（数据源限流或当日数据未发布）")
             continue
         db.save_df("zt_pool", zt, trade_date=trade_date)
         prev = fetch_prev_zt_pool(trade_date)
@@ -774,12 +783,18 @@ def refresh_latest(days: int | None = None, force: bool = False, progress: Progr
             compute_board_tier(trade_date)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{trade_date} 指标计算: {exc}")
+        written.append(trade_date)
+
+    db.set_meta("last_init_errors", " | ".join(errors[:20]) if errors else "")
+    if not written:
+        # 一个交易日都没落库时不能说"已更新"，否则页面会静默停在旧日期
+        return {"updated": False, "latest": db.get_latest_date(), "dates": db.get_available_dates(),
+                "errors": errors or [f"未能拉取 {latest} 的行情数据"]}
 
     db.set_meta("last_trade_date", latest)
     db.set_meta("initialized_at", db.now_str())
     db.set_meta("last_refreshed_at", db.now_str())
-    db.set_meta("last_init_errors", " | ".join(errors[:20]) if errors else "")
     _emit(progress, f"已刷新到最新交易日 {latest}")
     summary = _summary()
-    summary.update({"updated": True, "latest": latest, "new_dates": new_dates, "errors": errors})
+    summary.update({"updated": True, "latest": latest, "new_dates": written, "errors": errors})
     return summary
