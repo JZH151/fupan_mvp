@@ -12,6 +12,7 @@ if str(ROOT) not in sys.path:
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 st.set_page_config(page_title="题材轮动 · fupan_mvp", page_icon="🔄", layout="wide", initial_sidebar_state="auto")
 
@@ -26,6 +27,7 @@ from web.components.ui import rotation_matrix
 
 PAGE_CSS = """
 <style>
+  #concept-detail { scroll-margin-top: 64px; }
   .concept-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 14px; }
   .concept-card { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px;
                   background: #0e1420; border: 1px solid #1b2230; border-radius: 10px;
@@ -248,41 +250,29 @@ if view.empty:
     st.stop()
 
 view = view.reset_index(drop=True)
-st.caption(f"共 {len(view)} 个板块 · {tab_caption} · 点击卡片查看成分股明细")
-
 selected_param = str(st.query_params.get("concept", ""))
 selected_board = selected_param if selected_param in set(view["board_name"]) else str(view.iloc[0]["board_name"])
-limit = 60
-cards: list[str] = []
-for rank, rec in enumerate(view.head(limit).itertuples(index=False), start=1):
-    name = str(rec.display_name)
-    raw = str(rec.board_name)
-    zt = int(rec.zt_count)
-    zt_cls = "concept-zt" if zt >= 5 else "concept-zt warm"
-    top_cls = f" top{rank}" if rank <= 3 else ""
-    active_cls = " active" if raw == selected_board else ""
-    stats = (
-        f'<span>细分题材 {_count_html(rec.sub_themes)}</span>'
-        f'<span>成分股 {_count_html(rec.member_count)}</span>'
-        f'<span>涨跌 {_count_html(rec.up_count, "up")}/{_count_html(rec.down_count, "down")}</span>'
-        f'<span>板块涨幅 {_pct_html(rec.median_pct)}</span>'
-        f'<span>成交额 <b>{_fmt_amount(rec.total_amount)}</b></span>'
-    )
-    cards.append(
-        f'<a class="concept-card{top_cls}{active_cls}" href="{_concept_href(trade_date, raw)}">'
-        f'<div class="concept-rank">{rank}</div>'
-        '<div class="concept-main">'
-        f'<div class="concept-title"><b>{name}</b>'
-        f'<span class="{zt_cls}">{zt} 涨停</span></div>'
-        f'<div class="concept-stats">{stats}</div>'
-        "</div></a>"
-    )
-st.markdown(f'<div class="concept-list">{"".join(cards)}</div>', unsafe_allow_html=True)
-if len(view) > limit:
-    st.caption(f"仅展示前 {limit} 个板块，可用上方搜索缩小范围。")
 
-# 选中概念的成分股明细
+# 选中概念的成分股明细（放在卡片列表上方，切换题材后直接可见）
+st.markdown('<span id="concept-detail"></span>', unsafe_allow_html=True)
 st.markdown(f"### {_clean(selected_board)} · 成分股明细")
+if selected_param and selected_param == selected_board and st.session_state.get("concept_scrolled") != selected_board:
+    st.session_state["concept_scrolled"] = selected_board
+    components.html(
+        """<script>
+        (function () {
+          var tries = 0;
+          function jump() {
+            var doc = window.parent.document;
+            var el = doc.getElementById("concept-detail");
+            if (el) { el.scrollIntoView({block: "start"}); return; }
+            if (tries++ < 40) setTimeout(jump, 50);
+          }
+          jump();
+        })();
+        </script>""",
+        height=0,
+    )
 selected_row = view[view["board_name"] == selected_board].iloc[0]
 day = board_ext.get(selected_board, {}).get("stocks")
 if day is None or day.empty:
@@ -304,6 +294,10 @@ st.markdown(
     ),
     unsafe_allow_html=True,
 )
+
+member_total = int(selected_row["member_count"] or 0)
+if member_total > 0:
+    st.caption(f"概念共 {member_total} 只成分股，下表列出当日涨停的 {len(day) if not day.empty else 0} 只。")
 
 if day.empty:
     st.caption("该概念当日无涨停成分股（或成分缓存尚未拉取）。")
@@ -339,6 +333,37 @@ else:
             stock = ranked.iloc[picked.selection.rows[0]]
             st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
             render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
+
+st.markdown("---")
+st.caption(f"共 {len(view)} 个板块 · {tab_caption} · 点击卡片切换上方成分股明细")
+limit = 60
+cards: list[str] = []
+for rank, rec in enumerate(view.head(limit).itertuples(index=False), start=1):
+    name = str(rec.display_name)
+    raw = str(rec.board_name)
+    zt = int(rec.zt_count)
+    zt_cls = "concept-zt" if zt >= 5 else "concept-zt warm"
+    top_cls = f" top{rank}" if rank <= 3 else ""
+    active_cls = " active" if raw == selected_board else ""
+    stats = (
+        f'<span>细分题材 {_count_html(rec.sub_themes)}</span>'
+        f'<span>成分股 {_count_html(rec.member_count)}</span>'
+        f'<span>涨跌 {_count_html(rec.up_count, "up")}/{_count_html(rec.down_count, "down")}</span>'
+        f'<span>板块涨幅 {_pct_html(rec.median_pct)}</span>'
+        f'<span>成交额 <b>{_fmt_amount(rec.total_amount)}</b></span>'
+    )
+    cards.append(
+        f'<a class="concept-card{top_cls}{active_cls}" href="{_concept_href(trade_date, raw)}" target="_self">'
+        f'<div class="concept-rank">{rank}</div>'
+        '<div class="concept-main">'
+        f'<div class="concept-title"><b>{name}</b>'
+        f'<span class="{zt_cls}">{zt} 涨停</span></div>'
+        f'<div class="concept-stats">{stats}</div>'
+        "</div></a>"
+    )
+st.markdown(f'<div class="concept-list">{"".join(cards)}</div>', unsafe_allow_html=True)
+if len(view) > limit:
+    st.caption(f"仅展示前 {limit} 个板块，可用上方搜索缩小范围。")
 
 # 跨日题材强度矩阵（保留原轮动视角）
 all_dates = [d for d in db.get_available_dates() if d <= trade_date]
