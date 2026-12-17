@@ -661,6 +661,9 @@ def initialize(
         try:
             db.clear_computed(trade_date)
             compute_limit_up(trade_date)
+            if _refresh_ths_concepts(trade_date, errors) and trade_date == latest:
+                compute_limit_up(trade_date)
+                db.set_meta("ths_concepts_tried", trade_date)
             compute_sector_heat(trade_date)
             compute_board_tier(trade_date)
         except Exception as exc:  # noqa: BLE001
@@ -729,6 +732,42 @@ def _weekday_window(end: str, days: int) -> list[str]:
     return sorted(out)
 
 
+def _refresh_ths_concepts(trade_date: str, errors: list[str]) -> int:
+    """用同花顺概念替换东方财富概念（东财接口限流时避免题材退化为行业）。"""
+    from data_pipeline.ths_concept import build_ths_concepts
+
+    try:
+        info = build_ths_concepts(trade_date)
+        return int(info.get("boards", 0))
+    except Exception as exc:  # noqa: BLE001 - 概念抓取失败不阻断主流程
+        errors.append(f"{trade_date} 同花顺概念: {exc}")
+        return 0
+
+
+def _ensure_latest_concepts(latest: str, errors: list[str]) -> None:
+    """最新交易日缺少同花顺概念数据时补抓（旧数据或东财限流遗留的行业兜底）。
+
+    每个交易日只尝试一次，避免定时刷新反复抓取；如需重抓可删除 concept_board 分区。
+    """
+    if not db.read_table("concept_board", latest).empty:
+        return
+    if db.get_meta("ths_concepts_tried") == latest:
+        return
+    if not _refresh_ths_concepts(latest, errors):
+        return
+    db.set_meta("ths_concepts_tried", latest)
+    try:
+        from data_pipeline.limit_up import compute_limit_up
+        from data_pipeline.sector_heat import compute_sector_heat
+        from data_pipeline.board_tier import compute_board_tier
+
+        compute_limit_up(latest)
+        compute_sector_heat(latest)
+        compute_board_tier(latest)
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"{latest} 概念重算: {exc}")
+
+
 def refresh_latest(days: int | None = None, force: bool = False, progress: Progress | None = None) -> dict:
     """把数据库增量刷新到市场最新交易日；只拉取库里缺失的日期。"""
     db.init_db()
@@ -743,8 +782,10 @@ def refresh_latest(days: int | None = None, force: bool = False, progress: Progr
     new_dates = [d for d in candidates if d <= latest and (force or d not in existing)]
     if not new_dates:
         db.set_meta("last_trade_date", latest)
+        errors: list[str] = []
+        _ensure_latest_concepts(latest, errors)
         return {"updated": False, "latest": latest, "dates": db.get_available_dates(),
-                "errors": []}
+                "errors": errors}
 
     from data_pipeline.board_tier import compute_board_tier
     from data_pipeline.limit_up import compute_limit_up
@@ -779,6 +820,9 @@ def refresh_latest(days: int | None = None, force: bool = False, progress: Progr
         db.clear_computed(trade_date)
         try:
             compute_limit_up(trade_date)
+            if _refresh_ths_concepts(trade_date, errors) and trade_date == latest:
+                compute_limit_up(trade_date)
+                db.set_meta("ths_concepts_tried", trade_date)
             compute_sector_heat(trade_date)
             compute_board_tier(trade_date)
         except Exception as exc:  # noqa: BLE001

@@ -25,6 +25,7 @@ def compute_sector_heat(trade_date: str) -> pd.DataFrame:
         all_boards = db.read_table("concept_board")
         if not all_boards.empty:
             boards = all_boards[all_boards["trade_date"] == all_boards["trade_date"].max()].copy()
+    has_concept_data = not boards.empty
     # 概念板块接口受限时，用涨停股所属行业构造兜底板块，保证热度页可用。
     if boards.empty and not limit_up.empty:
         industries = sorted(
@@ -78,7 +79,11 @@ def compute_sector_heat(trade_date: str) -> pd.DataFrame:
         pct_val = float(getattr(daily_rec, "pct", np.nan)) if daily_rec is not None else np.nan
         amount_val = float(getattr(daily_rec, "amount", np.nan)) if daily_rec is not None else np.nan
 
-        if not np.isfinite(pct_val) and not quote_idx.empty and codes:
+        if not np.isfinite(pct_val):
+            pct_val = float(getattr(board_rec, "pct", np.nan))
+        # 成分缓存可能只含涨停股（同花顺源只抓涨停股所属概念），不能拿它冒充板块涨幅；
+        # 仅在没有真实概念板块数据（行业兜底）时才用个股涨幅中位数近似。
+        if not np.isfinite(pct_val) and not has_concept_data and not quote_idx.empty and codes:
             sampled = [
                 float(quote_idx.loc[c].get("pct", np.nan))
                 for c in codes
@@ -86,10 +91,8 @@ def compute_sector_heat(trade_date: str) -> pd.DataFrame:
             ]
             if sampled:
                 pct_val = float(np.median(sampled))
-        if not np.isfinite(pct_val):
-            pct_val = float(getattr(board_rec, "pct", np.nan))
 
-        if not np.isfinite(amount_val) and not quote_idx.empty and codes:
+        if not np.isfinite(amount_val) and not has_concept_data and not quote_idx.empty and codes:
             sampled_amount = [
                 float(quote_idx.loc[c].get("amount", 0) or 0)
                 for c in codes
@@ -132,6 +135,10 @@ def compute_sector_heat(trade_date: str) -> pd.DataFrame:
                 "leader_name": leader_name,
                 "leader_pct": round(float(leader_pct), 2) if np.isfinite(leader_pct) else np.nan,
                 "heat_score": heat_score(zt_count, pct_val),
+                "member_count": int(getattr(board_rec, "member_count", 0) or 0),
+                "sub_themes": int(getattr(board_rec, "sub_themes", 0) or 0),
+                "up_count": int(getattr(board_rec, "up_count", 0) or 0),
+                "down_count": int(getattr(board_rec, "down_count", 0) or 0),
             }
         )
 

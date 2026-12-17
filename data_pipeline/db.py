@@ -103,6 +103,8 @@ SCHEMA: dict[str, str] = {
             down_count  INTEGER,
             leader      TEXT,
             leader_pct  REAL,
+            member_count INTEGER,
+            sub_themes  INTEGER,
             PRIMARY KEY (trade_date, board_name)
         )""",
     "concept_board_daily": """
@@ -195,6 +197,10 @@ SCHEMA: dict[str, str] = {
             leader_name  TEXT,
             leader_pct   REAL,
             heat_score   REAL,
+            member_count INTEGER,
+            sub_themes   INTEGER,
+            up_count     INTEGER,
+            down_count   INTEGER,
             PRIMARY KEY (trade_date, board_name)
         )""",
     "market_sentiment": """
@@ -319,6 +325,24 @@ DATE_PARTITIONED = {
 }
 
 
+# 旧库缺列时自动 ALTER TABLE 补齐：表名 -> [(列名, 类型)]
+MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "concept_board": [("member_count", "INTEGER"), ("sub_themes", "INTEGER")],
+    "sector_heat": [
+        ("member_count", "INTEGER"), ("sub_themes", "INTEGER"),
+        ("up_count", "INTEGER"), ("down_count", "INTEGER"),
+    ],
+}
+
+
+def _migrate_columns(conn: sqlite3.Connection) -> None:
+    for table, columns in MIGRATIONS.items():
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for name, col_type in columns:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {col_type}")
+
+
 _db_initialized = False
 
 
@@ -334,6 +358,7 @@ def get_connection() -> sqlite3.Connection:
     if not _db_initialized:
         for ddl in SCHEMA.values():
             conn.execute(ddl)
+        _migrate_columns(conn)
         for table in DATE_PARTITIONED:
             conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_date ON {table} (trade_date)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_concept_member_code ON concept_member (code)")
@@ -357,6 +382,7 @@ def init_db() -> None:
     with _WRITE_LOCK, connection() as conn:
         for ddl in SCHEMA.values():
             conn.execute(ddl)
+        _migrate_columns(conn)
         for table in DATE_PARTITIONED:
             conn.execute(
                 f"CREATE INDEX IF NOT EXISTS idx_{table}_date ON {table} (trade_date)"
