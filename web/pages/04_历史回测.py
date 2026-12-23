@@ -21,6 +21,7 @@ from data_pipeline.backtest import STRATEGIES, load_cached_backtest, run_backtes
 from data_pipeline.board_tier import load_events, load_promotion
 from web.app import apply_theme, color_chip, ensure_metrics, render_sidebar
 from web.components.tier_chart import render_tier_chart
+from web.components.ui import PLOTLY_CONFIG, download_csv
 
 apply_theme("home")
 st.title("策略回测")
@@ -91,7 +92,7 @@ elif result:
         yaxis=dict(title="累计收益(%)", gridcolor="#232a35"),
         xaxis=dict(tickformat="%m-%d", gridcolor="#1b2230"),
     )
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG)
 
     st.markdown("### 交易明细")
     trades = result["trades"].rename(columns={
@@ -100,6 +101,7 @@ elif result:
         "return": "收益率",
     })
     trades["收益率"] = (trades["收益率"] * 100).round(2).astype(str) + "%"
+    download_csv(trades, f"回测明细_{strategy}.csv", "导出交易明细 CSV")
     st.dataframe(
         trades[["信号日", "卖出日", "代码", "名称", "连板", "买入价", "卖出价", "收益率"]],
         use_container_width=True, hide_index=True, height=380,
@@ -134,7 +136,7 @@ with st.expander("历史快照还原"):
         c4.metric("断板家数", int((events["event"] == "断板").sum()) if not events.empty else 0)
         if not tier.empty:
             st.plotly_chart(render_tier_chart(tier, load_promotion(trade_date)),
-                            use_container_width=True, config={"displayModeBar": False})
+                            use_container_width=True, config=PLOTLY_CONFIG)
         top_heat = heat.head(10).rename(columns={
             "board_name": "板块", "zt_count": "涨停家数",
             "median_pct": "涨幅(%)", "heat_score": "热度分", "leader_name": "龙头",

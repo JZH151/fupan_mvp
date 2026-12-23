@@ -19,6 +19,7 @@ from data_pipeline.sentiment import (
     PHASE_COLORS, compute_sentiment, load_sentiment, sentiment_history,
 )
 from web.app import apply_theme, color_chip, render_sidebar
+from web.components.ui import PLOTLY_CONFIG, download_csv
 
 apply_theme("home")
 st.title("情绪周期")
@@ -99,7 +100,7 @@ if not history.empty:
         yaxis=dict(title="温度分", range=[0, 100], gridcolor="#232a35"),
         yaxis2=dict(title="涨停家数", overlaying="y", side="right", showgrid=False),
     )
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG)
 
     st.markdown("### 历史阶段")
     tail = history.tail(20)[["trade_date", "sentiment_score", "phase", "zt_count",
@@ -112,6 +113,7 @@ if not history.empty:
     for col in ("晋级率", "炸板率"):
         tail[col] = (pd.to_numeric(tail[col], errors="coerce") * 100).round(1) if col in tail else tail[col]
     st.dataframe(tail.sort_values("交易日", ascending=False), use_container_width=True, hide_index=True)
+    download_csv(history, f"情绪温度历史_{trade_date}.csv", "导出情绪历史 CSV")
 
 with st.expander("计算方法说明"):
     st.caption(

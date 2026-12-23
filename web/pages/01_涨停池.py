@@ -17,6 +17,7 @@ st.set_page_config(page_title="涨停池 · fupan_mvp", page_icon="📈", layout
 from data_pipeline import db
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
+from web.components.ui import PLOTLY_CONFIG, download_csv
 
 apply_theme("home")
 st.title("涨停池")
@@ -67,14 +68,17 @@ table["封单/成交额"] = (pd.to_numeric(table["seal_ratio"], errors="coerce")
 table = table.rename(
     columns={
         "code": "代码", "name": "名称", "price": "现价", "pct": "涨跌幅(%)",
-        "turnover": "换手率(%)", "first_seal_time": "封板时间", "break_count": "炸板次数",
+        "turnover": "换手率(%)", "first_seal_time": "封板时间",
+        "last_seal_time": "最后封板时间", "break_count": "炸板次数",
         "limit_type": "涨停类型", "concept_tags": "概念标签", "industry": "所属行业",
     }
 )
 cols = ["代码", "名称", "现价", "涨跌幅(%)", "封单金额(亿)", "成交额(亿)",
-        "封单/成交额", "换手率(%)", "封板时间", "炸板次数", "涨停类型", "概念标签", "所属行业"]
+        "封单/成交额", "换手率(%)", "封板时间", "最后封板时间", "炸板次数",
+        "涨停类型", "概念标签", "所属行业"]
 sorted_view = table[[c for c in cols if c in table.columns]].sort_values("封单金额(亿)", ascending=False)
 st.caption("点选表格中的任意一行，下方直接展开该股的 K 线")
+download_csv(sorted_view, f"涨停池_{trade_date}.csv", "导出涨停池 CSV")
 selected = st.dataframe(
     sorted_view,
     use_container_width=True,
@@ -119,4 +123,4 @@ else:
         margin=dict(l=10, r=70, t=10, b=30),
         xaxis=dict(title="封单金额（亿元）", gridcolor="#232a35"),
     )
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG)

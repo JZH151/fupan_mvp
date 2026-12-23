@@ -17,6 +17,7 @@ from data_pipeline.news import (
 )
 from web.app import apply_theme, bar_column, color_chip
 from web.components.kline_chart import render_kline
+from web.components.ui import download_csv
 
 apply_theme("news")
 st.title("消息面")
@@ -109,6 +110,7 @@ else:
     show = bullish[["代码", "名称", "最新价", "涨跌幅(%)", "消息分",
                     "利好关键词", "题材", "利好标题", "时间", "来源"]]
     st.caption("点选任意一行查看个股 K 线")
+    download_csv(show, "消息面利好个股.csv", "导出利好个股 CSV")
     picked = st.dataframe(
         show,
         use_container_width=True,

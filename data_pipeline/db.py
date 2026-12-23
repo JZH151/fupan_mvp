@@ -128,6 +128,19 @@ SCHEMA: dict[str, str] = {
             updated_at TEXT NOT NULL,
             PRIMARY KEY (board_name, code)
         )""",
+    "concept_member_daily": """
+        CREATE TABLE IF NOT EXISTS concept_member_daily (
+            trade_date TEXT NOT NULL,
+            board_name TEXT NOT NULL,
+            code       TEXT NOT NULL,
+            name       TEXT,
+            rank       INTEGER,
+            pct        REAL,
+            amount     REAL,
+            turnover   REAL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (trade_date, board_name, code)
+        )""",
     "listing_date": """
         CREATE TABLE IF NOT EXISTS listing_date (
             code      TEXT PRIMARY KEY,
@@ -145,6 +158,7 @@ SCHEMA: dict[str, str] = {
             amount          REAL,
             turnover        REAL,
             first_seal_time TEXT,
+            last_seal_time  TEXT,
             break_count     INTEGER,
             is_yizi         INTEGER,
             limit_type      TEXT,
@@ -302,6 +316,7 @@ PK: dict[str, tuple[str, ...]] = {
     "concept_board": ("trade_date", "board_name"),
     "concept_board_daily": ("trade_date", "board_name"),
     "concept_member": ("board_name", "code"),
+    "concept_member_daily": ("trade_date", "board_name", "code"),
     "listing_date": ("code",),
     "limit_up": ("trade_date", "code"),
     "board_tier": ("trade_date", "code"),
@@ -319,7 +334,7 @@ PK: dict[str, tuple[str, ...]] = {
 
 DATE_PARTITIONED = {
     "daily_quote", "zt_pool", "prev_zt_pool", "zb_pool", "concept_board",
-    "concept_board_daily", "limit_up", "board_tier", "tier_event",
+    "concept_board_daily", "concept_member_daily", "limit_up", "board_tier", "tier_event",
     "promotion", "sector_heat", "market_sentiment", "index_daily",
     "market_breadth", "stock_daily", "backtest_result", "factor_daily",
 }
@@ -327,6 +342,7 @@ DATE_PARTITIONED = {
 
 # 旧库缺列时自动 ALTER TABLE 补齐：表名 -> [(列名, 类型)]
 MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "limit_up": [("last_seal_time", "TEXT")],
     "concept_board": [("member_count", "INTEGER"), ("sub_themes", "INTEGER")],
     "sector_heat": [
         ("member_count", "INTEGER"), ("sub_themes", "INTEGER"),

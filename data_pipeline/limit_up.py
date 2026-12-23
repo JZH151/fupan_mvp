@@ -87,6 +87,7 @@ def compute_limit_up(trade_date: str) -> pd.DataFrame:
         turnover = float(getattr(rec, "turnover", np.nan))
         seal_amount = float(getattr(rec, "seal_amount", 0) or 0)
         first_seal = str(getattr(rec, "first_seal_time", "") or "")
+        last_seal = str(getattr(rec, "last_seal_time", "") or "")
         break_count = int(getattr(rec, "break_count", 0) or 0)
         if break_count == 0 and code in zb_counts:
             break_count = int(zb_counts[code] or 0)
@@ -156,6 +157,7 @@ def compute_limit_up(trade_date: str) -> pd.DataFrame:
                 "amount": amount,
                 "turnover": turnover,
                 "first_seal_time": first_seal,
+                "last_seal_time": last_seal,
                 "break_count": break_count,
                 "is_yizi": int(is_yizi),
                 "limit_type": limit_type,

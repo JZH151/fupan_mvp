@@ -7,6 +7,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from data_pipeline.stock_kline import load_kline, resolve_name
+from web.components.ui import PLOTLY_CONFIG
 
 
 def render_kline(code: str, name: str = "", height: int = 460, show_metrics: bool = True) -> bool:
@@ -67,5 +68,5 @@ def render_kline(code: str, name: str = "", height: int = 460, show_metrics: boo
     fig.update_xaxes(tickformat="%m-%d", gridcolor="#1b2230")
     fig.update_yaxes(gridcolor="#1b2230", title_text="价格", row=1, col=1)
     fig.update_yaxes(title_text="成交量", row=2, col=1)
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG)
     return True

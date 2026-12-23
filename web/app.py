@@ -23,6 +23,7 @@ import streamlit as st
 
 from data_pipeline import db
 from data_pipeline.fetch_daily import initialize, refresh_latest
+from web.components.ui import PLOTLY_CONFIG
 
 THEME_CSS = """
 <style>
@@ -36,9 +37,18 @@ THEME_CSS = """
   }}
   .app-logo {{ font-size: 22px; font-weight: 800; font-style: italic; color: #f4f6fb; letter-spacing: 1px; }}
   .app-logo::after {{ content: '·复盘'; color: #b18cff; font-size: 15px; font-style: normal; }}
+  .app-search-form {{
+    flex: 1; max-width: 620px; display: flex; align-items: center; gap: 8px;
+  }}
   .app-search {{
-    flex: 1; max-width: 620px; background: #151c2b; color: #6f7f96; border-radius: 22px;
-    padding: 8px 16px; font-size: 14px; border: 1px solid #232b3a;
+    flex: 1; min-width: 0; background: #151c2b; color: #d7dfec; border-radius: 22px;
+    padding: 8px 16px; font-size: 14px; border: 1px solid #232b3a; outline: none;
+  }}
+  .app-search::placeholder {{ color: #6f7f96; }}
+  .app-search:focus {{ border-color: #6c4bd8; }}
+  .app-search-btn {{
+    background: #6c4bd8; color: #fff; border: none; border-radius: 18px;
+    padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;
   }}
   .block-container {{ padding-top: 1.2rem; padding-bottom: 90px; max-width: 1500px; }}
   h1 {{ color: #f4f6fb; font-weight: 800; letter-spacing: 1px; }}
@@ -167,7 +177,7 @@ THEME_CSS = """
     .block-container {{ padding: 0.3rem 0.7rem 80px !important; }}
     .app-header {{ display: none !important; }}
     .app-logo {{ font-size: 18px; }}
-    .app-search {{ display: none; }}
+    .app-search-form {{ display: none; }}
     h1 {{ font-size: 1.15rem !important; margin-top: 0.3rem !important; text-align: center; }}
     h3 {{ font-size: 1.05rem !important; border-left-width: 3px; padding-left: 7px; }}
     .pill-row {{ flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }}
@@ -260,7 +270,9 @@ def apply_theme(current: str = "") -> None:
     st.markdown(THEME_CSS.replace("{{", "{").replace("}}", "}"), unsafe_allow_html=True)
     st.markdown(
         '<div class="app-header"><div class="app-logo">复盘盒子</div>'
-        '<div class="app-search">🔍 题材、概念、个股、消息　—　盘后复盘系统</div></div>',
+        '<form class="app-search-form" action="/" method="get">'
+        '<input class="app-search" type="search" name="q" placeholder="🔍 搜索题材、概念、个股、消息" />'
+        '<button class="app-search-btn" type="submit">搜索</button></form></div>',
         unsafe_allow_html=True,
     )
     links = "".join(
@@ -556,7 +568,7 @@ def _overview(date: str) -> None:
         xaxis=dict(tickformat="%m-%d", nticks=8, gridcolor="#1b2230"),
         yaxis2=dict(title="连板", overlaying="y", side="right", showgrid=False),
     )
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG)
 
     from data_pipeline.sentiment import sentiment_history
 
@@ -582,7 +594,101 @@ def _overview(date: str) -> None:
             xaxis=dict(tickformat="%m-%d", gridcolor="#1b2230"),
             showlegend=False,
         )
-        st.plotly_chart(sfig, use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(sfig, use_container_width=True, config=PLOTLY_CONFIG)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _search_news_cache() -> pd.DataFrame:
+    from data_pipeline.news import fetch_news
+
+    return fetch_news()
+
+
+def _global_search(q: str) -> None:
+    """全局搜索：题材、个股、快讯三类结果直接跳转到对应页面。"""
+    import html
+    from urllib.parse import quote
+
+    from web.components.ui import detail_url
+
+    q = str(q or "").strip()
+    if not q:
+        return
+    st.markdown(f"### 搜索「{html.escape(q)}」")
+    if st.button("清除搜索"):
+        if "q" in st.query_params:
+            del st.query_params["q"]
+        st.rerun()
+    dates = db.get_available_dates()
+    latest = dates[0] if dates else ""
+    found = False
+
+    board_cards = []
+    if latest:
+        heat = db.read_table("sector_heat", latest)
+        if not heat.empty:
+            hit = heat[heat["board_name"].astype(str).str.contains(q, regex=False)]
+            hit = hit.sort_values("heat_score", ascending=False).head(12)
+            for rec in hit.itertuples(index=False):
+                href = f"/{quote('题材轮动')}?date={latest}&concept={quote(str(rec.board_name))}"
+                score = float(rec.heat_score or 0) if pd.notna(rec.heat_score) else 0
+                board_cards.append(
+                    f'<a class="entry-card" href="{href}"><span class="ico">🔄</span>'
+                    f'<span class="entry-body"><b>{html.escape(str(rec.board_name))}</b>'
+                    f'<i>{int(rec.zt_count)} 涨停 · 热度 {score:.0f}</i></span></a>'
+                )
+    if board_cards:
+        found = True
+        st.markdown("#### 概念题材")
+        st.markdown(f'<div class="entry-grid">{"".join(board_cards)}</div>', unsafe_allow_html=True)
+
+    stock_cards = []
+    universe = db.BASE_DIR / "data" / "stock_universe.csv"
+    if universe.exists():
+        df = pd.read_csv(universe, dtype={"code": str})
+        hit = df[df["code"].str.contains(q, regex=False)
+                 | df["name"].astype(str).str.contains(q, regex=False)].head(12)
+        zt_codes = set(db.read_table("limit_up", latest)["code"].astype(str)) if latest else set()
+        for rec in hit.itertuples(index=False):
+            code = str(rec.code).zfill(6)
+            tag = "当日涨停" if code in zt_codes else "个股详情"
+            stock_cards.append(
+                f'<a class="entry-card" href="{html.escape(detail_url(code))}"><span class="ico">📈</span>'
+                f'<span class="entry-body"><b>{html.escape(str(rec.name))} · {code}</b>'
+                f'<i>{tag}</i></span></a>'
+            )
+    if stock_cards:
+        found = True
+        st.markdown("#### 个股")
+        st.markdown(f'<div class="entry-grid">{"".join(stock_cards)}</div>', unsafe_allow_html=True)
+
+    try:
+        news = _search_news_cache()
+        text_cols = [c for c in ("title", "summary", "content") if c in news.columns]
+        if not news.empty and text_cols:
+            mask = news[text_cols].fillna("").astype(str).apply(
+                lambda col: col.str.contains(q, regex=False)
+            ).any(axis=1)
+            hits = news[mask].head(8)
+            if not hits.empty:
+                found = True
+                st.markdown("#### 相关快讯")
+                for rec in hits.itertuples(index=False):
+                    title = html.escape(str(getattr(rec, "title", "")))
+                    meta = html.escape(
+                        f"{getattr(rec, 'time', '')} · {getattr(rec, 'source', '')}"
+                    )
+                    st.markdown(
+                        f'<div class="rank-card"><div class="rank-body">'
+                        f'<div class="rank-title">{title}</div>'
+                        f'<div class="rank-meta">{meta}</div></div></div>',
+                        unsafe_allow_html=True,
+                    )
+    except Exception:  # noqa: BLE001 - 快讯不可用时不阻断搜索
+        pass
+    if not found:
+        st.caption("未找到相关题材、个股或快讯，可尝试更短的关键词。")
+    st.markdown("---")
 
 
 if __name__ == "__main__":
@@ -595,6 +701,7 @@ if __name__ == "__main__":
     apply_theme("home")
     st.title("复盘总览")
     st.caption("数据来源：AkShare 公开接口 | 仅用于盘后复盘研究，不构成投资建议")
+    _global_search(st.query_params.get("q", ""))
     selected_date = render_sidebar()
     if selected_date:
         _overview(selected_date)

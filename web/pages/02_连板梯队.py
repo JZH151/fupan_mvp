@@ -17,7 +17,7 @@ from data_pipeline import db
 from data_pipeline.board_tier import load_board_tier, load_events, load_promotion
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.tier_chart import render_tier_chart
-from web.components.ui import ladder_table
+from web.components.ui import PLOTLY_CONFIG, download_csv, ladder_table
 
 
 def _clean(name: object) -> str:
@@ -133,6 +133,7 @@ for rec in view.head(80).itertuples(index=False):
 
 st.markdown("### 梯队明细")
 st.caption("同一行横向看个股的连板推进；带「—」表示当日未涨停")
+download_csv(view, f"连板梯队_{trade_date}.csv", "导出梯队 CSV")
 if rows:
     st.markdown(ladder_table(window, rows, trade_date), unsafe_allow_html=True)
     if len(view) > len(rows):
@@ -141,7 +142,7 @@ else:
     st.caption("该概念当日无连板个股。")
 
 with st.expander("梯队分布图"):
-    st.plotly_chart(render_tier_chart(tier, promotion), use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(render_tier_chart(tier, promotion), use_container_width=True, config=PLOTLY_CONFIG)
 
 with st.expander("晋级率"):
     if promotion.empty:

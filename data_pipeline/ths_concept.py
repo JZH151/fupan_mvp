@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -41,12 +42,8 @@ def _timeline_concepts(page: int) -> list[tuple[str, str]]:
     return [(re.sub(r"\s+", "", name), code) for code, name in rows if name.strip()]
 
 
-def fetch_concept_catalog() -> dict[str, str]:
-    """同花顺概念名称 → 概念代码 映射。
-
-    概念详情索引页只有 351 个旧概念；新概念（如 DeepSeek、AI 眼镜等）只在
-    「概念时间表」里出现，合并前 5 页补全。
-    """
+@lru_cache(maxsize=1)
+def _fetch_concept_catalog_uncached() -> dict[str, str]:
     html = _get(CONCEPT_LIST_URL)
     items = re.findall(r'href="[^"]*/code/(\d+)/"[^>]*>([^<]+)</a>', html)
     mapping = {name.strip(): code for code, name in items if name.strip()}
@@ -54,6 +51,18 @@ def fetch_concept_catalog() -> dict[str, str]:
         for pairs in pool.map(_timeline_concepts, range(1, 6)):
             for name, code in pairs:
                 mapping.setdefault(name, code)
+    return mapping
+
+
+def fetch_concept_catalog() -> dict[str, str]:
+    """同花顺概念名称 → 概念代码 映射（进程内缓存，失败不缓存空结果）。
+
+    概念详情索引页只有 351 个旧概念；新概念（如 DeepSeek、AI 眼镜等）只在
+    「概念时间表」里出现，合并前 5 页补全。
+    """
+    mapping = _fetch_concept_catalog_uncached()
+    if not mapping:
+        _fetch_concept_catalog_uncached.cache_clear()
     return mapping
 
 
@@ -218,3 +227,208 @@ def build_ths_concepts(trade_date: str, max_boards: int = 80, workers: int = 8) 
     if daily_rows:
         db.save_df("concept_board_daily", pd.DataFrame(daily_rows), replace_partition=False)
     return {"concepts": len(members), "boards": len(board_rows)}
+
+
+_MEMBER_TABLE_RE = re.compile(r'<table class="m-table m-pager-table">(.*?)</table>', re.S)
+_PAGE_INFO_RE = re.compile(r'<span class="page_info">\s*(\d+)\s*/\s*(\d+)\s*</span>')
+
+
+def _clean_cell(fragment: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", " ", fragment.replace("&nbsp;", " ")).split())
+
+
+def _parse_float(text: str) -> float:
+    try:
+        val = float(str(text).replace("%", "").strip())
+    except ValueError:
+        return np.nan
+    return val if np.isfinite(val) else np.nan
+
+
+def _parse_amount(text: str) -> float:
+    s = str(text).strip()
+    if not s or s == "--":
+        return np.nan
+    try:
+        if s.endswith("亿"):
+            return float(s[:-1]) * 1e8
+        if s.endswith("万"):
+            return float(s[:-1]) * 1e4
+        return float(s)
+    except ValueError:
+        return np.nan
+
+
+def fetch_concept_members_page(code: str, page: int = 1) -> tuple[list[dict], int]:
+    """抓取同花顺概念详情页单页成分股，返回 (rows, total_pages)。"""
+    base = CONCEPT_DETAIL_URL.format(code=code)
+    url = base if page <= 1 else f"{base}page/{page}/"
+    html = _get(url)
+    if not html:
+        return [], 0
+    table = _MEMBER_TABLE_RE.search(html)
+    if not table:
+        return [], 0
+    info = _PAGE_INFO_RE.search(html)
+    total_pages = int(info.group(2)) if info else 1
+    rows: list[dict] = []
+    for tr in re.findall(r"<tr>(.*?)</tr>", table.group(1), re.S):
+        cells = [_clean_cell(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+        if len(cells) < 5 or not cells[1].isdigit():
+            continue
+        try:
+            rank = int(cells[0])
+        except ValueError:
+            rank = 0
+        rows.append({
+            "rank": rank,
+            "code": cells[1].zfill(6),
+            "name": cells[2],
+            "pct": _parse_float(cells[4]),
+            "turnover": _parse_float(cells[7]) if len(cells) > 7 else np.nan,
+            "amount": _parse_amount(cells[10]) if len(cells) > 10 else np.nan,
+        })
+    return rows, total_pages
+
+
+def _fetch_em_members(board_name: str) -> pd.DataFrame:
+    """东方财富概念成分（单次请求拿全量名单，限流时返回空表）。"""
+    try:
+        import akshare as ak
+
+        df = ak.stock_board_concept_cons_em(symbol=board_name)
+    except Exception:  # noqa: BLE001 - 东财限流时回退同花顺
+        return pd.DataFrame()
+    if df is None or df.empty:
+        return pd.DataFrame()
+    code_col = next((c for c in ("代码", "股票代码") if c in df.columns), None)
+    name_col = next((c for c in ("名称", "股票简称") if c in df.columns), None)
+    if not code_col or not name_col:
+        return pd.DataFrame()
+    out = pd.DataFrame({
+        "rank": range(1, len(df) + 1),
+        "code": df[code_col].astype(str).str.zfill(6),
+        "name": df[name_col].astype(str),
+        "pct": np.nan,
+        "amount": np.nan,
+        "turnover": np.nan,
+    })
+    return out[out["code"] != "000000"].drop_duplicates("code", keep="last")
+
+
+def _fetch_ths_members(
+    board_name: str,
+    catalog: dict[str, str] | None = None,
+    max_pages: int = 5,
+    workers: int = 5,
+) -> pd.DataFrame:
+    """同花顺概念详情页前几页成分股（含当日涨幅、成交额、换手率；第 6 页起需登录）。"""
+    catalog = catalog if catalog is not None else fetch_concept_catalog()
+    code = catalog.get(board_name)
+    if not code:
+        hit = db.query(
+            "SELECT board_code FROM concept_board "
+            "WHERE board_name = ? AND board_code != '' ORDER BY trade_date DESC LIMIT 1",
+            (board_name,),
+        )
+        if not hit.empty:
+            code = str(hit.iloc[0]["board_code"])
+    if not code:
+        return pd.DataFrame()
+    first, total = fetch_concept_members_page(code, 1)
+    if not first:
+        return pd.DataFrame()
+    pages = min(max(total, 1), max_pages)
+    rows = list(first)
+    if pages > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for part, _ in pool.map(
+                lambda p: fetch_concept_members_page(code, p), range(2, pages + 1)
+            ):
+                rows.extend(part)
+    return pd.DataFrame(rows).drop_duplicates("code", keep="last")
+
+
+def fetch_concept_all_members(
+    board_name: str,
+    catalog: dict[str, str] | None = None,
+    max_pages: int = 5,
+    workers: int = 5,
+) -> pd.DataFrame:
+    """合并多源概念成分：东财全量名单 + 同花顺当日涨幅榜 + 本地历史成分。"""
+    em = _fetch_em_members(board_name)
+    ths = _fetch_ths_members(board_name, catalog=catalog, max_pages=max_pages, workers=workers)
+    frames = [f for f in (em, ths) if not f.empty]
+    known = db.query("SELECT code, name FROM concept_member WHERE board_name = ?", (board_name,))
+    if not known.empty:
+        frames.append(
+            pd.DataFrame({
+                "rank": range(1, len(known) + 1),
+                "code": known["code"].astype(str).str.zfill(6),
+                "name": known["name"].astype(str),
+                "pct": np.nan, "amount": np.nan, "turnover": np.nan,
+            })
+        )
+    if not frames:
+        return pd.DataFrame()
+    merged = pd.concat(frames, ignore_index=True)
+    merged["code"] = merged["code"].astype(str).str.zfill(6)
+    merged = merged.sort_values("rank").drop_duplicates("code", keep="first")
+    # 同花顺页面给出的当日行情优先于空值
+    quote = ths.set_index("code")[["pct", "amount", "turnover", "rank"]] if not ths.empty else pd.DataFrame()
+    if not quote.empty:
+        for col in ("pct", "amount", "turnover"):
+            merged.loc[merged["code"].isin(quote.index), col] = merged["code"].map(quote[col])
+        merged.loc[merged["code"].isin(quote.index), "rank"] = merged["code"].map(quote["rank"])
+    merged = merged[merged["code"].str.len() == 6].sort_values("rank").reset_index(drop=True)
+    merged["board_name"] = board_name
+    return merged
+
+
+def load_concept_members(
+    trade_date: str,
+    board_name: str,
+    catalog: dict[str, str] | None = None,
+    refresh: bool = False,
+) -> pd.DataFrame:
+    """读取指定交易日、概念的全部成分股；本地无快照时按同花顺分页抓取并落库。
+
+    历史交易日的行情列不写入实时抓取值，避免把当前行情误当作历史行情。
+    """
+    if not refresh:
+        cached = db.query(
+            "SELECT * FROM concept_member_daily WHERE trade_date = ? AND board_name = ?",
+            (trade_date, board_name),
+        )
+        if not cached.empty:
+            # 新增交易日之后，旧快照里的实时行情不再属于该历史日期
+            if trade_date != (db.get_latest_date() or trade_date):
+                for col in ("pct", "amount", "turnover"):
+                    cached[col] = np.nan
+            return cached.sort_values("rank").reset_index(drop=True)
+    df = fetch_concept_all_members(board_name, catalog=catalog)
+    if df.empty:
+        return pd.DataFrame()
+    is_latest = trade_date == (db.get_latest_date() or trade_date)
+    now = datetime.now().isoformat(timespec="seconds")
+    out = pd.DataFrame({
+        "trade_date": trade_date,
+        "board_name": board_name,
+        "code": df["code"],
+        "name": df["name"],
+        "rank": df["rank"],
+        "pct": df["pct"] if is_latest else np.nan,
+        "amount": df["amount"] if is_latest else np.nan,
+        "turnover": df["turnover"] if is_latest else np.nan,
+        "updated_at": now,
+    })
+    db.save_df("concept_member_daily", out, replace_partition=False)
+    db.save_df(
+        "concept_member",
+        pd.DataFrame({
+            "board_name": board_name, "code": df["code"],
+            "name": df["name"], "updated_at": now,
+        }),
+        replace_partition=False,
+    )
+    return out

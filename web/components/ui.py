@@ -9,6 +9,33 @@ import html
 from typing import Iterable, Sequence
 from urllib.parse import quote, urlparse
 
+import pandas as pd
+
+# 仅保留 Plotly 图片导出与全屏按钮，避免图表缩放干扰页面滚动
+PLOTLY_CONFIG = {
+    "displayModeBar": True,
+    "displaylogo": False,
+    "modeBarButtonsToRemove": [
+        "zoom2d", "pan2d", "select2d", "lasso2d", "zoomIn2d", "zoomOut2d",
+        "autoScale2d", "resetScale2d", "hoverClosestCartesian",
+        "hoverCompareCartesian", "toggleSpikelines",
+    ],
+}
+
+
+def download_csv(df: pd.DataFrame, filename: str, label: str = "导出 CSV") -> None:
+    """把当前表格导出为 UTF-8 BOM CSV，Excel 打开中文不乱码。"""
+    if df is None or df.empty:
+        return
+    import streamlit as st
+
+    st.download_button(
+        label,
+        data=df.to_csv(index=False).encode("utf-8-sig"),
+        file_name=filename,
+        mime="text/csv",
+    )
+
 
 def _esc(value: object) -> str:
     return html.escape(str(value if value is not None else ""))

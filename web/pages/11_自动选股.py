@@ -19,6 +19,7 @@ from data_pipeline.selector import MODES, STRICT_LIMITS, select_stocks
 from data_pipeline.signal_eval import evaluate as evaluate_signals
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
+from web.components.ui import download_csv
 
 apply_theme("home")
 st.title("自动选股")
@@ -157,6 +158,7 @@ if composite:
             "消息维度", "评分", "标签", "主线题材", "封单额(亿)", "首次封板",
             "涨停类型", "可参与度", "选股理由", "风险提示"]
 table = table[cols]
+download_csv(table, f"自动选股_{trade_date}.csv", "导出候选池 CSV")
 selected = st.dataframe(
     table,
     use_container_width=True,

@@ -23,7 +23,7 @@ from data_pipeline.sector_heat import load_sector_heat
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.heat_map import render_heat_map
 from web.components.kline_chart import render_kline
-from web.components.ui import rotation_matrix
+from web.components.ui import PLOTLY_CONFIG, download_csv, rotation_matrix
 
 PAGE_CSS = """
 <style>
@@ -122,6 +122,24 @@ def _stock_detail_map(trade_date: str) -> pd.DataFrame:
         merged["lianban"] = 1
     merged["lianban"] = pd.to_numeric(merged["lianban"], errors="coerce").fillna(1).astype(int)
     return merged
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _concept_catalog() -> dict[str, str]:
+    from data_pipeline.ths_concept import fetch_concept_catalog
+
+    return fetch_concept_catalog()
+
+
+def _load_full_members(trade_date: str, board_name: str) -> pd.DataFrame:
+    """加载概念全量成分股快照；本地无缓存时按多数据源抓取并落库。"""
+    from data_pipeline.ths_concept import load_concept_members
+
+    with st.spinner(f"正在加载 {_clean(board_name)} 全部成分股…"):
+        try:
+            return load_concept_members(trade_date, board_name, catalog=_concept_catalog())
+        except Exception:  # noqa: BLE001 - 抓取失败时退回当日涨停名单
+            return pd.DataFrame()
 
 
 apply_theme("sector")
@@ -296,14 +314,67 @@ st.markdown(
 )
 
 member_total = int(selected_row["member_count"] or 0)
-if member_total > 0:
-    st.caption(f"概念共 {member_total} 只成分股，下表列出当日涨停的 {len(day) if not day.empty else 0} 只。")
-
-if day.empty:
-    st.caption("该概念当日无涨停成分股（或成分缓存尚未拉取）。")
+full = _load_full_members(trade_date, selected_board)
+if full.empty:
+    detail_all = day.copy() if not day.empty else pd.DataFrame()
+    if not detail_all.empty:
+        detail_all["code"] = detail_all["code"].astype(str).str.zfill(6)
+        detail_all["是否涨停"] = True
+        detail_all["lianban"] = pd.to_numeric(detail_all["lianban"], errors="coerce").fillna(1).astype(int)
+        detail_all["rank"] = range(1, len(detail_all) + 1)
+    scope_options = ["当日涨停"]
+    snapshot_note = ""
 else:
-    lianban_filter = st.selectbox("按连板数", ["全部", "首板", "2连板", "3板及以上"], index=0)
-    detail = day.copy()
+    full = full.copy()
+    full["code"] = full["code"].astype(str).str.zfill(6)
+    # 历史日期一律不展示快照实时行情，只用当日落库的本地日终行情
+    if trade_date != (db.get_latest_date() or trade_date):
+        for col in ("pct", "amount", "turnover"):
+            full[col] = np.nan
+        local_quote = db.read_table("daily_quote", trade_date)
+        if not local_quote.empty:
+            local_quote = local_quote[["code", "pct", "amount", "turnover"]].drop_duplicates("code")
+            full = full.merge(local_quote, on="code", how="left", suffixes=("", "_local"))
+            for col in ("pct", "amount", "turnover"):
+                full[col] = full[f"{col}_local"]
+    zt_cols = ["code", "lianban", "limit_type", "seal_amount", "amount", "pct", "turnover"]
+    zt_info = day[[c for c in zt_cols if c in day.columns]].copy()
+    if not zt_info.empty:
+        zt_info["code"] = zt_info["code"].astype(str).str.zfill(6)
+        zt_info = zt_info.drop_duplicates("code")
+    detail_all = full.merge(zt_info, on="code", how="left", suffixes=("", "_zt"))
+    detail_all["是否涨停"] = detail_all["code"].isin(set(zt_info["code"]) if not zt_info.empty else set())
+    for col in ("pct", "amount", "turnover"):
+        if f"{col}_zt" in detail_all.columns:
+            detail_all[col] = detail_all[f"{col}_zt"].combine_first(detail_all[col])
+    detail_all["lianban"] = pd.to_numeric(detail_all["lianban"], errors="coerce").fillna(0).astype(int)
+    scope_options = ["全部成分", "当日涨停"]
+    snap = str(full["updated_at"].iloc[0])[:16].replace("T", " ")
+    snapshot_note = f"成分快照抓取于 {snap}"
+    if trade_date != (db.get_latest_date() or trade_date):
+        snapshot_note += "，历史交易日不展示快照实时涨跌幅"
+
+if member_total > 0 or not full.empty:
+    caption = f"概念共 {member_total} 只成分股，当日涨停 {zt_cnt} 只；"
+    if not full.empty:
+        caption += f"已加载 {len(full)} 只成分股（{snapshot_note}）"
+    else:
+        caption += "全量成分暂不可用，当前仅列出当日涨停股"
+    st.caption(caption)
+
+if detail_all.empty:
+    st.caption("该概念当日无成分股数据（或成分缓存尚未拉取）。")
+else:
+    scope = st.pills("成分范围", scope_options, default=scope_options[0], label_visibility="collapsed")
+    detail = detail_all[detail_all["是否涨停"]].copy() if scope == "当日涨停" else detail_all.copy()
+    ctrl_d1, ctrl_d2 = st.columns([1.4, 1])
+    kw_stock = ctrl_d1.text_input("成分代码 / 名称", "", placeholder="在成分股中搜索", label_visibility="collapsed")
+    lianban_filter = ctrl_d2.selectbox("按连板数", ["全部", "首板", "2连板", "3板及以上"],
+                                       index=0, label_visibility="collapsed") if scope == "当日涨停" else None
+    if kw_stock.strip():
+        kw = kw_stock.strip()
+        detail = detail[detail["code"].str.contains(kw, regex=False)
+                        | detail["name"].astype(str).str.contains(kw, regex=False)]
     if lianban_filter == "首板":
         detail = detail[detail["lianban"] <= 1]
     elif lianban_filter == "2连板":
@@ -312,19 +383,28 @@ else:
         detail = detail[detail["lianban"] >= 3]
 
     if detail.empty:
-        st.caption("当前连板数筛选下无个股。")
+        st.caption("当前筛选条件下无个股。")
     else:
-        detail["成交额(亿)"] = (pd.to_numeric(detail["amount"], errors="coerce").fillna(0) / 1e8).round(2)
-        detail["封单(亿)"] = (pd.to_numeric(detail["seal_amount"], errors="coerce").fillna(0) / 1e8).round(2)
-        detail = detail.sort_values(["lianban", "amount"], ascending=[False, False])
-        view_table = detail.copy()
-        view_table["涨跌幅(%)"] = pd.to_numeric(view_table["pct"], errors="coerce").round(2)
-        view_table["连板"] = view_table["lianban"].map(lambda n: f"{int(n)}连板" if int(n) >= 2 else "涨停")
-        view_table = view_table.rename(columns={"code": "代码", "name": "名称",
-                                                "limit_type": "涨停类型"})
-        cols = ["代码", "名称", "连板", "涨跌幅(%)", "成交额(亿)", "封单(亿)", "涨停类型"]
-        ranked = view_table[[c for c in cols if c in view_table.columns]]
-        st.caption("点选任意一行查看个股 K 线")
+        detail["成交额(亿)"] = (pd.to_numeric(detail["amount"], errors="coerce") / 1e8).round(2)
+        detail["封单(亿)"] = (pd.to_numeric(detail["seal_amount"], errors="coerce") / 1e8).round(2)
+        detail["涨跌幅(%)"] = pd.to_numeric(detail["pct"], errors="coerce").round(2)
+        detail["换手率(%)"] = pd.to_numeric(detail["turnover"], errors="coerce").round(2)
+        detail["连板"] = detail.apply(
+            lambda r: (f"{int(r['lianban'])}连板" if r["是否涨停"] and int(r["lianban"]) >= 2
+                       else ("涨停" if r["是否涨停"] else "—")),
+            axis=1,
+        )
+        detail = detail.rename(columns={"code": "代码", "name": "名称", "limit_type": "涨停类型"})
+        if scope == "当日涨停":
+            detail = detail.sort_values(["lianban", "成交额(亿)"], ascending=[False, False])
+        else:
+            detail = detail.sort_values(["是否涨停", "涨跌幅(%)", "rank"],
+                                        ascending=[False, False, True])
+        cols = ["代码", "名称", "涨跌幅(%)", "连板", "成交额(亿)", "封单(亿)",
+                "换手率(%)", "涨停类型"]
+        ranked = detail[[c for c in cols if c in detail.columns]].reset_index(drop=True)
+        st.caption(f"共 {len(ranked)} 只 · 点选任意一行查看个股 K 线")
+        download_csv(ranked, f"成分股_{_clean(selected_board)}_{trade_date}.csv", "导出成分股 CSV")
         picked = st.dataframe(
             ranked, use_container_width=True, hide_index=False,
             on_select="rerun", selection_mode="single-row",
@@ -392,7 +472,7 @@ with st.expander("跨日题材强度"):
     st.markdown(rotation_matrix(window, grid, trade_date), unsafe_allow_html=True)
 
 with st.expander("板块热力图与完整热度榜"):
-    st.plotly_chart(render_heat_map(heat, top_n=40), use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(render_heat_map(heat, top_n=40), use_container_width=True, config=PLOTLY_CONFIG)
     table = heat.copy()
     table["板块"] = table["display_name"]
     table["涨幅(%)"] = pd.to_numeric(table["median_pct"], errors="coerce").round(2)
@@ -400,7 +480,6 @@ with st.expander("板块热力图与完整热度榜"):
     table["热度分"] = pd.to_numeric(table["heat_score"], errors="coerce").fillna(0).round(1)
     table = table.rename(columns={"zt_count": "涨停家数", "leader_name": "龙头股",
                                   "leader_pct": "龙头涨幅(%)"})
-    st.dataframe(
-        table[["板块", "热度分", "涨停家数", "涨幅(%)", "成交额(亿)", "龙头股", "龙头涨幅(%)"]].head(80),
-        use_container_width=True, hide_index=True, height=380,
-    )
+    heat_table = table[["板块", "热度分", "涨停家数", "涨幅(%)", "成交额(亿)", "龙头股", "龙头涨幅(%)"]].head(80)
+    download_csv(heat_table, f"题材热度榜_{trade_date}.csv", "导出热度榜 CSV")
+    st.dataframe(heat_table, use_container_width=True, hide_index=True, height=380)
