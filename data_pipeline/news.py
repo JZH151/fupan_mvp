@@ -10,12 +10,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 import akshare as ak
 import numpy as np
 import pandas as pd
 
+from data_pipeline import db
 from data_pipeline.fetch_daily import safe_call
 
 STRONG_BULL = (
@@ -117,6 +119,36 @@ TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
     "房地产": ("房地产", "楼市", "地产"),
     "有色": ("铜", "铝", "黄金", "稀土", "锂矿"),
     "政策": ("国务院", "发改委", "证监会", "央行", "财政部", "政策", "规划"),
+}
+
+# 快讯题材标签 → 本地概念/板块名称关键字：同花顺概念名多带「概念」后缀或细分方向，
+# 用别名子串匹配把「机器人」映射到 机器人概念 / 人形机器人 / 减速器 等全部板块成分。
+THEME_BOARD_ALIASES: dict[str, tuple[str, ...]] = {
+    "数据安全": ("数据安全", "网络安全", "信息安全", "国产操作系统", "信创", "电子身份证", "数据确权", "数字水印"),
+    "量子科技": ("量子",),
+    "数字货币": ("数字货币", "跨境支付", "Web3.0", "移动支付", "区块链", "电子身份证"),
+    "华为昇腾": ("华为", "鸿蒙", "昇腾"),
+    "国产芯片": ("芯片", "半导体", "光刻", "晶圆", "先进封装", "MCU", "中芯国际"),
+    "算力租赁": ("算力", "数据中心", "液冷", "服务器", "云计算", "东数西算", "IDC", "CPO", "铜缆高速连接"),
+    "人工智能": ("人工智能", "AI", "AIGC", "ChatGPT", "多模态", "DeepSeek", "智谱", "大模型"),
+    "机器人": ("机器人", "减速器", "机器视觉", "灵巧手", "工业母机", "PEEK材料"),
+    "存储芯片": ("存储芯片", "HBM", "DRAM", "NAND", "先进封装", "半导体", "芯片"),
+    "军工": ("军工", "国防", "军民融合", "大飞机", "航空发动机", "国产航母", "商业航天", "卫星导航"),
+    "低空经济": ("低空经济", "无人机", "飞行汽车", "eVTOL", "通航", "卫星导航", "碳纤维"),
+    "新能源": ("新能源", "光伏", "储能", "锂电", "固态电池", "风电", "钠离子电池", "充电桩", "氢能", "核电", "电力", "电池"),
+    "自动驾驶": ("自动驾驶", "无人驾驶", "车联网", "智能座舱", "智能驾驶", "汽车电子", "汽车热管理", "毫米波雷达"),
+    "教育": ("教育", "高校", "职业", "体育产业"),
+    "化工": ("化工", "化肥", "磷化工", "氟化工", "煤化工", "草甘膦", "有机硅", "染料", "环氧丙烷", "PVDF", "民爆"),
+    "消费": ("消费", "白酒", "零售", "免税", "旅游", "预制菜", "家电", "家用电器", "食品", "啤酒", "乳业",
+             "宠物经济", "网红经济", "电商", "三胎", "冰雪", "IP经济", "谷子经济", "短剧", "游戏"),
+    "医药": ("医药", "创新药", "医疗", "生物医药", "医疗器械", "减肥药", "仿制药", "CRO", "疫苗", "细胞免疫",
+             "眼科", "脑机接口", "基因测序", "中药", "猴痘", "流感", "肝炎", "维生素", "辅助生殖", "医美"),
+    "房地产": ("房地产", "楼市", "地产", "物业", "建筑", "水泥", "房屋检测", "装配式建筑", "建筑节能",
+               "新型城镇化", "城中村", "装修", "家居"),
+    "有色": ("有色", "黄金", "稀土", "锂矿", "铜", "铝", "小金属", "金属钴", "金属镍", "金属铅",
+             "盐湖提锂", "永磁", "钨", "钛", "石墨烯"),
+    "政策": ("国企改革", "央企", "中字头", "自贸区", "一带一路", "西部大开发", "乡村振兴", "统一大市场",
+             "新型城镇化", "雄安", "京津冀", "粤港澳", "长三角", "专精特新", "创投", "参股", "并购重组", "股权转让"),
 }
 
 
@@ -307,16 +339,15 @@ def fetch_latest_prices(codes: Iterable[str] | None = None) -> dict[str, dict[st
     if not wanted:
         return {}
 
-    out: dict[str, dict[str, float]] = {}
-    for start in range(0, len(wanted), 60):
-        batch = wanted[start:start + 60]
+    def batch_quotes(batch: list[str]) -> dict[str, dict[str, float]]:
         url = "https://qt.gtimg.cn/q=" + ",".join(_quote_symbol(c) for c in batch)
         try:
             request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urlopen(request, timeout=6) as response:
                 text = response.read().decode("gbk", errors="ignore")
         except Exception:  # noqa: BLE001 - 单批失败不影响其他批次
-            continue
+            return {}
+        part: dict[str, dict[str, float]] = {}
         for line in text.split(";"):
             line = line.strip()
             if not line.startswith("v_") or "=" not in line:
@@ -331,10 +362,21 @@ def fetch_latest_prices(codes: Iterable[str] | None = None) -> dict[str, dict[st
                 pct = float(fields[32])
             except (TypeError, ValueError):
                 continue
-            out[code] = {
+            part[code] = {
                 "price": price if np.isfinite(price) else np.nan,
                 "pct": pct if np.isfinite(pct) else np.nan,
             }
+        return part
+
+    batches = [wanted[i:i + 60] for i in range(0, len(wanted), 60)]
+    out: dict[str, dict[str, float]] = {}
+    if not batches:
+        return out
+    if len(batches) == 1:
+        return batch_quotes(batches[0])
+    with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+        for part in pool.map(batch_quotes, batches):
+            out.update(part)
     return out
 
 
@@ -392,8 +434,237 @@ def extract_bullish_stocks(news: pd.DataFrame, top: int = 60) -> pd.DataFrame:
     return out.sort_values("消息分", ascending=False).head(top).reset_index(drop=True)
 
 
-def rank_card_html(row: pd.Series, index: int) -> str:
-    """生成消息面榜单卡片 HTML。"""
+@lru_cache(maxsize=1)
+def _name_matcher() -> tuple[re.Pattern | None, dict[str, str], dict[str, str], set[str]]:
+    """一次性编译全市场股票名正则，返回 (名称正则, 标准化名称->代码, 代码->名称, 代码集)。"""
+    name_to_code, code_to_name, codes = load_stock_universe()
+    pattern = None
+    if name_to_code:
+        ordered = sorted(name_to_code, key=len, reverse=True)
+        pattern = re.compile("|".join(re.escape(n) for n in ordered))
+    return pattern, name_to_code, code_to_name, codes
+
+
+def _mentioned_codes(text: str) -> set[str]:
+    """从标准化文本中识别股票名称与 6 位代码（仅保留全市场股票表内代码）。"""
+    pattern, name_to_code, _, codes = _name_matcher()
+    if not text or not codes:
+        return set()
+    hits = {c for c in re.findall(r"(?<!\d)\d{6}(?!\d)", text) if c in codes}
+    if pattern is not None:
+        for match in pattern.finditer(text):
+            code = name_to_code.get(match.group(0))
+            if code:
+                hits.add(code)
+    return hits
+
+
+def load_concept_members() -> tuple[dict[str, str], dict[str, list[str]]]:
+    """读取本地概念成分表：返回 (代码->名称, 概念名->成分代码列表)。
+
+    成分来自同花顺概念页（近期涨停股覆盖的概念），用于把消息题材映射到可能受影响的成份股。
+    """
+    members = db.read_table("concept_member")
+    if members.empty:
+        return {}, {}
+    members = members.copy()
+    members["code"] = members["code"].astype(str).str.zfill(6)
+    names = dict(zip(members["code"], members["name"].astype(str)))
+    boards: dict[str, list[str]] = {}
+    for board, group in members.groupby("board_name", sort=False):
+        boards[str(board)] = list(dict.fromkeys(group["code"].tolist()))
+    return names, boards
+
+
+def _match_theme_boards(tags: Iterable[str], board_names: list[str]) -> dict[str, list[str]]:
+    """把单个题材标签按别名映射到本地概念板块名称列表。"""
+    matched: dict[str, list[str]] = {}
+    for tag in tags or []:
+        text = str(tag)
+        aliases = THEME_BOARD_ALIASES.get(text, (text,))
+        hits = [
+            board for board in board_names
+            if any(alias.lower() in board.lower() for alias in aliases)
+        ]
+        if hits:
+            matched[text] = hits
+    return matched
+
+
+def _finite(value) -> float:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return float("nan")
+    return num if np.isfinite(num) else float("nan")
+
+
+def collect_affected(news: pd.DataFrame) -> tuple[dict[str, dict], list[str]]:
+    """为每条快讯匹配可能影响的成份股：标题/摘要提及 + 题材概念成分。
+
+    返回 (按标题索引的候选映射 {title: {"total", "stocks"}}, 需要补充行情的代码列表)。
+    候选未截断，由 finalize_affected 附加行情、排序并截取展示数量。
+    """
+    if news is None or news.empty:
+        return {}, []
+    _, _, code_to_name, _ = _name_matcher()
+    member_names, board_codes = load_concept_members()
+    board_names = sorted(board_codes)
+
+    all_tags: set[str] = set()
+    for tags in news.get("tags", []):
+        for tag in tags or []:
+            all_tags.add(str(tag))
+    tag_boards_all: dict[str, list[str]] = {}
+    for tag in all_tags:
+        hit = _match_theme_boards([tag], board_names)
+        tag_boards_all[tag] = hit.get(tag, [])
+
+    affected: dict[str, dict] = {}
+    wanted: list[str] = []
+    seen_codes: set[str] = set()
+    for rec in news.itertuples(index=False):
+        title = str(getattr(rec, "title", "") or "")
+        summary = str(getattr(rec, "summary", "") or "")
+        tags = getattr(rec, "tags", []) or []
+
+        board_hits: dict[str, list[str]] = {}
+        for tag in tags:
+            for board in tag_boards_all.get(str(tag), []):
+                for code in board_codes.get(board, []):
+                    boards = board_hits.setdefault(code, [])
+                    if board not in boards:
+                        boards.append(board)
+
+        title_hits = _mentioned_codes(_norm(title))
+        summary_hits = _mentioned_codes(_norm(summary)) - title_hits
+
+        stocks: list[dict] = []
+        used: set[str] = set()
+        for hits, reason, tier in (
+            (title_hits, "标题提及", 0),
+            (summary_hits, "摘要提及", 1),
+        ):
+            for code in sorted(hits):
+                boards = board_hits.get(code, [])
+                stocks.append({
+                    "code": code,
+                    "name": code_to_name.get(code) or member_names.get(code) or code,
+                    "reason": reason,
+                    "tier": tier,
+                    "boards": boards[:2],
+                    "hits": len(boards),
+                })
+                used.add(code)
+        for code, boards in board_hits.items():
+            if code in used:
+                continue
+            stocks.append({
+                "code": code,
+                "name": code_to_name.get(code) or member_names.get(code) or code,
+                "reason": "题材成分",
+                "tier": 2,
+                "boards": boards[:2],
+                "hits": len(boards),
+            })
+            used.add(code)
+
+        for stock in stocks:
+            if stock["code"] not in seen_codes:
+                seen_codes.add(stock["code"])
+                wanted.append(stock["code"])
+        affected[title] = {"total": len(stocks), "stocks": stocks}
+    return affected, wanted
+
+
+def _affected_sort_key(stock: dict) -> tuple:
+    """标题提及 > 摘要提及 > 题材成分；同层按题材重合数、当日涨幅排序。"""
+    pct = stock.get("pct", float("nan"))
+    has_pct = np.isfinite(pct)
+    return (
+        int(stock.get("tier", 2)),
+        -int(stock.get("hits", 0)),
+        0 if has_pct else 1,
+        -(float(pct) if has_pct else 0.0),
+        str(stock.get("code", "")),
+    )
+
+
+def finalize_affected(
+    affected: dict[str, dict],
+    quotes: dict[str, dict[str, float]] | None = None,
+    limit: int = 12,
+) -> dict[str, dict]:
+    """为候选成份股补充最新价/涨跌幅，按相关性排序后每条消息最多保留 limit 只。"""
+    quotes = quotes or {}
+    out: dict[str, dict] = {}
+    for title, info in affected.items():
+        stocks = info.get("stocks", [])
+        for stock in stocks:
+            quote = quotes.get(stock["code"]) or {}
+            stock["pct"] = _finite(quote.get("pct"))
+            stock["price"] = _finite(quote.get("price"))
+        stocks.sort(key=_affected_sort_key)
+        out[title] = {
+            "total": int(info.get("total", len(stocks))),
+            "stocks": stocks[:limit],
+        }
+    return out
+
+
+def _affected_html(affected: dict | None, stock_url=None) -> str:
+    """生成卡片内「可能影响成份股」展开区的 HTML。"""
+    if not affected:
+        return ""
+    stocks = affected.get("stocks") or []
+    if not stocks:
+        return ""
+    total = int(affected.get("total", len(stocks)))
+    items = []
+    for stock in stocks:
+        code = str(stock.get("code", ""))
+        name = html.escape(str(stock.get("name", code)))
+        href = html.escape(stock_url(code) if stock_url else f"/{quote('个股详情')}?code={code}")
+        pct = stock.get("pct", float("nan"))
+        if pct == pct and np.isfinite(pct):
+            cls = "up" if pct > 0 else ("down" if pct < 0 else "flat")
+            pct_html = f'<span class="{cls}">{pct:+.2f}%</span>'
+        else:
+            pct_html = ""
+        boards = [str(b) for b in (stock.get("boards") or []) if b]
+        board_html = ""
+        if boards:
+            board_name = boards[0]
+            board_html = (
+                f'<span class="affect-tag" title="{html.escape("、".join(boards))}">'
+                f'{html.escape(board_name[:14])}{"…" if len(board_name) > 14 else ""}</span>'
+            )
+        reason = html.escape(str(stock.get("reason", "")))
+        items.append(
+            f'<a class="affect-stock" href="{href}" target="_blank" rel="noopener" title="{reason}">'
+            f'<span class="affect-name">{name}</span>'
+            f'<span class="affect-code">{code}</span>'
+            f"{pct_html}{board_html}</a>"
+        )
+    note = "标题/摘要提及优先，题材成分按概念重合度与当日涨幅排序；点名称查看个股详情"
+    if total > len(stocks):
+        note = f"共匹配 {total} 只，展示权重最高的 {len(stocks)} 只；{note}"
+    return (
+        '<details class="rank-detail rank-affect">'
+        f"<summary>可能影响成份股 · {total} 只</summary>"
+        f'<div class="affect-list">{"".join(items)}</div>'
+        f'<div class="affect-note">{note}</div>'
+        "</details>"
+    )
+
+
+def rank_card_html(
+    row: pd.Series,
+    index: int,
+    affected: dict | None = None,
+    stock_url=None,
+) -> str:
+    """生成消息面榜单卡片 HTML；affected 为可能影响成份股展开区数据。"""
     rank = index + 1
     top_class = f" top{rank}" if rank <= 3 else ""
     tags = row.get("tags", []) or []
@@ -412,6 +683,7 @@ def rank_card_html(row: pd.Series, index: int) -> str:
         summary_html = f'<div class="rank-summary">{summary}</div>'
     else:
         summary_html = ""
+    stock_html = _affected_html(affected, stock_url=stock_url)
     pub = row.get("pub_time")
     pub_text = pub.strftime("%m-%d %H:%M") if isinstance(pub, pd.Timestamp) and not pd.isna(pub) else ""
     source = html.escape(str(row.get("source", "")))
@@ -422,6 +694,7 @@ def rank_card_html(row: pd.Series, index: int) -> str:
         f'<div class="rank-title">{title}</div>'
         f'<div class="rank-tags">{tag_html}</div>'
         f"{summary_html}"
+        f"{stock_html}"
         f'<div class="rank-meta">{pub_text} · {source}</div>'
         f'</div></div>'
     )

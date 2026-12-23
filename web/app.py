@@ -89,6 +89,16 @@ THEME_CSS = """
   .rank-detail summary::after {{ content:'⌄'; margin-left:4px; }}
   .rank-detail[open] summary::after {{ content:'⌃'; }}
   .rank-detail p {{ color:#a9b6c9; font-size:12px; line-height:1.6; margin:5px 0 0; }}
+  .rank-affect summary {{ color:#8fd0ff; }}
+  .affect-list {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }}
+  .affect-stock {{ display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:8px;
+                   background:#101a2b; border:1px solid #1e2c42; font-size:12px;
+                   color:#d7dfec; text-decoration:none !important; white-space:nowrap; }}
+  .affect-stock:hover {{ border-color:#4aa3df; }}
+  .affect-name {{ color:#8fd0ff; font-weight:600; }}
+  .affect-code {{ color:#6f7f96; font-size:11px; }}
+  .affect-tag {{ color:#b9a8ff; font-size:10.5px; }}
+  .affect-note {{ color:#6f7f96; font-size:11px; margin-top:6px; line-height:1.5; }}
   .bottom-nav {{
     position: fixed; bottom: 0; left: 0; right: 0; height: 64px; z-index: 1000;
     display: flex; justify-content: space-around; align-items: center;
@@ -209,6 +219,9 @@ THEME_CSS = """
     .rank-num {{ min-width: 22px; font-size: 18px; }}
     .rank-title {{ font-size: 13px; }}
     .news-tag {{ font-size: 11px; padding: 2px 7px; margin-top: 5px; }}
+    .affect-stock {{ font-size: 11px; padding: 3px 7px; gap: 4px; }}
+    .affect-code {{ font-size: 10px; }}
+    .affect-tag {{ font-size: 9.5px; }}
     .rank-meta {{ font-size: 10px; }}
     .chip {{ font-size: 0.72rem; padding: 2px 8px; margin: 2px 3px 2px 0; }}
     /* 指标卡压缩，横向等分排布，避免大字号挤成几屏 */

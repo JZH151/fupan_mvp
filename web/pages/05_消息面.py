@@ -13,11 +13,12 @@ import streamlit as st
 st.set_page_config(page_title="消息面 · fupan_mvp", page_icon="📰", layout="wide", initial_sidebar_state="auto")
 
 from data_pipeline.news import (
-    extract_bullish_stocks, fetch_latest_prices, fetch_news, rank_news, with_tags,
+    collect_affected, extract_bullish_stocks, fetch_latest_prices, fetch_news,
+    finalize_affected, rank_card_html, rank_news, with_tags,
 )
 from web.app import apply_theme, bar_column, color_chip
 from web.components.kline_chart import render_kline
-from web.components.ui import download_csv
+from web.components.ui import detail_url, download_csv
 
 apply_theme("news")
 st.title("消息面")
@@ -31,18 +32,21 @@ if st.query_params.get("refresh") == "1":
 
 @st.cache_data(ttl=600, show_spinner=False)
 def load_board():
-    """消息与利好个股一次加载完成，避免二次等待。"""
+    """消息、利好个股与可能影响成份股一次加载完成，避免二次等待。"""
     tagged = with_tags(fetch_news())
     bullish = extract_bullish_stocks(tagged, top=80)
     if not bullish.empty:
         prices = fetch_latest_prices(bullish["代码"].tolist())
         bullish["最新价"] = bullish["代码"].map(lambda c: prices.get(c, {}).get("price", float("nan")))
         bullish["涨跌幅(%)"] = bullish["代码"].map(lambda c: prices.get(c, {}).get("pct", float("nan")))
-    return tagged, bullish
+    affected_raw, affected_codes = collect_affected(tagged)
+    quotes = fetch_latest_prices(affected_codes) if affected_codes else {}
+    affected = finalize_affected(affected_raw, quotes, limit=12)
+    return tagged, bullish, affected
 
 
-with st.spinner("正在加载消息与利好个股…"):
-    news, bullish = load_board()
+with st.spinner("正在加载消息与成份股…"):
+    news, bullish, affected = load_board()
 
 if news.empty:
     st.info("暂未获取到快讯，请稍后刷新重试。")
@@ -67,10 +71,17 @@ else:
     if ranked.empty:
         st.caption("没有匹配的消息，换个关键词试试。")
     else:
-        from data_pipeline.news import rank_card_html
-
+        st.caption("点击卡片内「可能影响成份股」展开查看相关个股：标题/摘要提及优先，题材成分按本地概念与当日涨幅补充。")
         st.markdown(
-            "".join(rank_card_html(row, i) for i, (_, row) in enumerate(ranked.iterrows())),
+            "".join(
+                rank_card_html(
+                    row,
+                    i,
+                    affected=affected.get(str(row.get("title", ""))),
+                    stock_url=detail_url,
+                )
+                for i, (_, row) in enumerate(ranked.iterrows())
+            ),
             unsafe_allow_html=True,
         )
 
