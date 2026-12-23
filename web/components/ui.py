@@ -54,6 +54,18 @@ def detail_url(code: object) -> str:
     return f"{origin}{quote('/个股详情')}?code={code_text}"
 
 
+def news_detail_url(title: object) -> str:
+    """消息详情页链接；按快讯标题定位单条消息。"""
+    try:
+        import streamlit as st
+
+        parsed = urlparse(st.context.url)
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else ""
+    except Exception:  # noqa: BLE001 - 裸运行环境没有 ScriptRunContext
+        origin = ""
+    return f"{origin}{quote('/消息详情')}?title={quote(str(title or ''), safe='')}"
+
+
 def stock_link(code: object, name: object) -> str:
     """可点击的股票名称 HTML。"""
     return (

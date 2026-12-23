@@ -362,9 +362,21 @@ def fetch_latest_prices(codes: Iterable[str] | None = None) -> dict[str, dict[st
                 pct = float(fields[32])
             except (TypeError, ValueError):
                 continue
+
+            def field_float(index: int, scale: float = 1.0) -> float:
+                try:
+                    value = float(fields[index]) * scale
+                except (IndexError, TypeError, ValueError):
+                    return float("nan")
+                return value if np.isfinite(value) else float("nan")
+
             part[code] = {
                 "price": price if np.isfinite(price) else np.nan,
                 "pct": pct if np.isfinite(pct) else np.nan,
+                "amount_yi": field_float(37, 1e-4),  # 成交额：万元 -> 亿元
+                "turnover": field_float(38),
+                "float_mv_yi": field_float(44),
+                "total_mv_yi": field_float(45),
             }
         return part
 
@@ -499,172 +511,316 @@ def _finite(value) -> float:
     return num if np.isfinite(num) else float("nan")
 
 
-def collect_affected(news: pd.DataFrame) -> tuple[dict[str, dict], list[str]]:
-    """为每条快讯匹配可能影响的成份股：标题/摘要提及 + 题材概念成分。
+CONCEPT_TABS: tuple[str, ...] = ("涨停", "人气", "中军", "高标", "细分")
 
-    返回 (按标题索引的候选映射 {title: {"total", "stocks"}}, 需要补充行情的代码列表)。
-    候选未截断，由 finalize_affected 附加行情、排序并截取展示数量。
+
+def _primary_board(tag: str, board_names: list[str], board_codes: dict[str, list[str]]) -> str | None:
+    """为单个题材标签选出最相关的主概念板块。
+
+    优先取名称包含原标签的概念（如「机器人」→「机器人概念」、「华为昇腾」→「华为昇腾」），
+    否则取别名匹配概念中成分股最多者（如「国产芯片」→「芯片概念」）。
     """
-    if news is None or news.empty:
-        return {}, []
-    _, _, code_to_name, _ = _name_matcher()
-    member_names, board_codes = load_concept_members()
-    board_names = sorted(board_codes)
-
-    all_tags: set[str] = set()
-    for tags in news.get("tags", []):
-        for tag in tags or []:
-            all_tags.add(str(tag))
-    tag_boards_all: dict[str, list[str]] = {}
-    for tag in all_tags:
-        hit = _match_theme_boards([tag], board_names)
-        tag_boards_all[tag] = hit.get(tag, [])
-
-    affected: dict[str, dict] = {}
-    wanted: list[str] = []
-    seen_codes: set[str] = set()
-    for rec in news.itertuples(index=False):
-        title = str(getattr(rec, "title", "") or "")
-        summary = str(getattr(rec, "summary", "") or "")
-        tags = getattr(rec, "tags", []) or []
-
-        board_hits: dict[str, list[str]] = {}
-        for tag in tags:
-            for board in tag_boards_all.get(str(tag), []):
-                for code in board_codes.get(board, []):
-                    boards = board_hits.setdefault(code, [])
-                    if board not in boards:
-                        boards.append(board)
-
-        title_hits = _mentioned_codes(_norm(title))
-        summary_hits = _mentioned_codes(_norm(summary)) - title_hits
-
-        stocks: list[dict] = []
-        used: set[str] = set()
-        for hits, reason, tier in (
-            (title_hits, "标题提及", 0),
-            (summary_hits, "摘要提及", 1),
-        ):
-            for code in sorted(hits):
-                boards = board_hits.get(code, [])
-                stocks.append({
-                    "code": code,
-                    "name": code_to_name.get(code) or member_names.get(code) or code,
-                    "reason": reason,
-                    "tier": tier,
-                    "boards": boards[:2],
-                    "hits": len(boards),
-                })
-                used.add(code)
-        for code, boards in board_hits.items():
-            if code in used:
-                continue
-            stocks.append({
-                "code": code,
-                "name": code_to_name.get(code) or member_names.get(code) or code,
-                "reason": "题材成分",
-                "tier": 2,
-                "boards": boards[:2],
-                "hits": len(boards),
-            })
-            used.add(code)
-
-        for stock in stocks:
-            if stock["code"] not in seen_codes:
-                seen_codes.add(stock["code"])
-                wanted.append(stock["code"])
-        affected[title] = {"total": len(stocks), "stocks": stocks}
-    return affected, wanted
-
-
-def _affected_sort_key(stock: dict) -> tuple:
-    """标题提及 > 摘要提及 > 题材成分；同层按题材重合数、当日涨幅排序。"""
-    pct = stock.get("pct", float("nan"))
-    has_pct = np.isfinite(pct)
-    return (
-        int(stock.get("tier", 2)),
-        -int(stock.get("hits", 0)),
-        0 if has_pct else 1,
-        -(float(pct) if has_pct else 0.0),
-        str(stock.get("code", "")),
+    matched = _match_theme_boards([tag], board_names).get(tag, [])
+    if not matched:
+        return None
+    named = [board for board in matched if tag in board]
+    return max(
+        named or matched,
+        key=lambda board: (len(board_codes.get(board, [])), -len(board)),
     )
 
 
-def finalize_affected(
-    affected: dict[str, dict],
-    quotes: dict[str, dict[str, float]] | None = None,
-    limit: int = 12,
-) -> dict[str, dict]:
-    """为候选成份股补充最新价/涨跌幅，按相关性排序后每条消息最多保留 limit 只。"""
-    quotes = quotes or {}
-    out: dict[str, dict] = {}
-    for title, info in affected.items():
-        stocks = info.get("stocks", [])
-        for stock in stocks:
-            quote = quotes.get(stock["code"]) or {}
-            stock["pct"] = _finite(quote.get("pct"))
-            stock["price"] = _finite(quote.get("price"))
-        stocks.sort(key=_affected_sort_key)
-        out[title] = {
-            "total": int(info.get("total", len(stocks))),
-            "stocks": stocks[:limit],
-        }
+def select_affected_concepts(tags: Iterable[str], limit: int = 4) -> list[str]:
+    """把快讯题材标签映射为最相关的本地概念板块列表（每个标签取一个主概念）。"""
+    _, board_codes = load_concept_members()
+    board_names = sorted(board_codes)
+    selected: list[str] = []
+    for tag in tags or []:
+        board = _primary_board(str(tag), board_names, board_codes)
+        if board and board not in selected:
+            selected.append(board)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
+def news_concept_map(news: pd.DataFrame, limit: int = 4) -> dict[str, list[str]]:
+    """按标题索引每条快讯可能影响的概念板块列表（供消息面卡片展示）。"""
+    if news is None or news.empty:
+        return {}
+    _, board_codes = load_concept_members()
+    board_names = sorted(board_codes)
+    cache: dict[str, str | None] = {}
+    out: dict[str, list[str]] = {}
+    for rec in news.itertuples(index=False):
+        title = str(getattr(rec, "title", "") or "")
+        boards: list[str] = []
+        for tag in getattr(rec, "tags", []) or []:
+            text = str(tag)
+            if text not in cache:
+                cache[text] = _primary_board(text, board_names, board_codes)
+            board = cache[text]
+            if board and board not in boards:
+                boards.append(board)
+            if len(boards) >= limit:
+                break
+        out[title] = boards
     return out
 
 
-def _affected_html(affected: dict | None, stock_url=None) -> str:
-    """生成卡片内「可能影响成份股」展开区的 HTML。"""
-    if not affected:
+def _num(value) -> float:
+    num = _finite(value)
+    return num if np.isfinite(num) else 0.0
+
+
+def _fmt_cap(value) -> str:
+    mv = _finite(value)
+    if not np.isfinite(mv) or mv <= 0:
         return ""
-    stocks = affected.get("stocks") or []
-    if not stocks:
+    return f"{mv / 10000:.2f}万亿" if mv >= 10000 else f"{mv:.0f}亿"
+
+
+def _fmt_amount(value) -> str:
+    amount = _finite(value)
+    if not np.isfinite(amount) or amount <= 0:
         return ""
-    total = int(affected.get("total", len(stocks)))
-    items = []
-    for stock in stocks:
+    return f"{amount:.0f}亿+"
+
+
+def _tile(row: dict, mode: str) -> dict:
+    """按展示分类生成成份股方块数据（含角标：首板/连板、成交额、总市值）。"""
+    lb = int(row.get("lianban", 0) or 0)
+    recent = int(row.get("recent_zt", 0) or 0)
+    badge, kind = "", ""
+    if mode in ("涨停", "高标", "细分"):
+        if row.get("is_zt"):
+            badge = "首板" if lb <= 1 else f"{lb}板"
+            kind = "zt"
+        elif recent >= 2:
+            badge = f"涨停{recent}次"
+            kind = "zt"
+    if mode == "人气" and not badge:
+        amount = _num(row.get("amount"))
+        if amount >= 10:
+            badge, kind = _fmt_amount(amount), "vol"
+    if mode == "中军":
+        cap = _fmt_cap(row.get("total_mv"))
+        if cap:
+            badge, kind = cap, "mv"
+    if mode == "细分" and not badge:
+        amount = _num(row.get("amount"))
+        if amount >= 10:
+            badge, kind = _fmt_amount(amount), "vol"
+    return {
+        "code": row["code"],
+        "name": row["name"],
+        "pct": _finite(row.get("pct")),
+        "badge": badge,
+        "badge_kind": kind,
+        "is_zt": bool(row.get("is_zt")),
+        "lianban": lb,
+    }
+
+
+def build_concept_analysis(
+    board_names: Iterable[str],
+    quotes: dict[str, dict] | None = None,
+    trade_date: str | None = None,
+) -> list[dict]:
+    """组装概念成份股的五类视图：涨停 / 人气 / 中军 / 高标 / 细分。
+
+    - 涨停：复盘日涨停股，按连板数、成交额排序，角标 首板/N板；
+    - 人气：按成交额前 20 名；
+    - 中军：按总市值前 5 名；
+    - 高标：连板数 ≥2，或近 10 个交易日涨停 ≥2 次；
+    - 细分：概念下全部成份股（按成交额排序）。
+    """
+    names = [str(board) for board in board_names if board]
+    if not names:
+        return []
+    member_names, board_codes = load_concept_members()
+    if not board_codes:
+        return []
+    quotes = quotes or {}
+    trade_date = trade_date or db.get_latest_date()
+
+    limit_map: dict[str, int] = {}
+    tier = db.read_table("board_tier", trade_date) if trade_date else pd.DataFrame()
+    if not tier.empty:
+        for rec in tier.itertuples(index=False):
+            code = str(rec.code).zfill(6)
+            lb = pd.to_numeric(getattr(rec, "lianban", 1), errors="coerce")
+            limit_map[code] = int(lb) if pd.notna(lb) and int(lb) > 0 else 1
+    elif trade_date:
+        zt = db.read_table("limit_up", trade_date)
+        for code in zt.get("code", pd.Series(dtype=str)).astype(str).str.zfill(6):
+            limit_map[code] = 1
+
+    recent_counts: dict[str, int] = {}
+    dates = db.get_history_dates(trade_date, limit=10) if trade_date else []
+    if dates:
+        marks = ",".join("?" for _ in dates)
+        hist = db.query(
+            "SELECT code, COUNT(DISTINCT trade_date) AS c FROM limit_up "
+            f"WHERE trade_date IN ({marks}) GROUP BY code",
+            tuple(dates),
+        )
+        recent_counts = {str(r.code).zfill(6): int(r.c) for r in hist.itertuples(index=False)}
+
+    out: list[dict] = []
+    for board in names:
+        codes = board_codes.get(board, [])
+        if not codes:
+            continue
+        rows: list[dict] = []
+        for code in codes:
+            quote = quotes.get(code) or {}
+            rows.append({
+                "code": code,
+                "name": member_names.get(code) or code,
+                "pct": _finite(quote.get("pct")),
+                "amount": _finite(quote.get("amount_yi")),
+                "total_mv": _finite(quote.get("total_mv_yi")),
+                "lianban": limit_map.get(code, 0),
+                "is_zt": code in limit_map,
+                "recent_zt": recent_counts.get(code, 0),
+            })
+
+        zt_rows = sorted(
+            [row for row in rows if row["is_zt"]],
+            key=lambda row: (-row["lianban"], -_num(row["amount"]), row["code"]),
+        )
+        hot_rows = sorted(
+            rows, key=lambda row: (-_num(row["amount"]), -_num(row["pct"]), row["code"])
+        )[:20]
+        core_rows = sorted(
+            rows, key=lambda row: (-_num(row["total_mv"]), -_num(row["amount"]), row["code"])
+        )[:5]
+        high_rows = [
+            row for row in rows if row["lianban"] >= 2 or row["recent_zt"] >= 2
+        ]
+        high_rows.sort(key=lambda row: (
+            -row["lianban"], -row["recent_zt"], -_num(row["amount"]), row["code"]
+        ))
+        detail_rows = sorted(
+            rows, key=lambda row: (-_num(row["amount"]), -_num(row["pct"]), row["code"])
+        )
+        groups = {
+            "涨停": zt_rows,
+            "人气": hot_rows,
+            "中军": core_rows,
+            "高标": high_rows,
+            "细分": detail_rows,
+        }
+        categories = {
+            tab: [_tile(row, tab) for row in groups[tab]]
+            for tab in CONCEPT_TABS
+        }
+        out.append({
+            "name": board,
+            "total": len(rows),
+            "counts": {tab: len(categories[tab]) for tab in CONCEPT_TABS},
+            "categories": categories,
+        })
+    return out
+
+
+def stock_tiles_html(stocks: list[dict], stock_url=None) -> str:
+    """渲染 4 列成份股方块网格；每块可点击跳转个股详情。"""
+    tiles = []
+    for stock in stocks or []:
         code = str(stock.get("code", ""))
         name = html.escape(str(stock.get("name", code)))
         href = html.escape(stock_url(code) if stock_url else f"/{quote('个股详情')}?code={code}")
-        pct = stock.get("pct", float("nan"))
-        if pct == pct and np.isfinite(pct):
-            cls = "up" if pct > 0 else ("down" if pct < 0 else "flat")
-            pct_html = f'<span class="{cls}">{pct:+.2f}%</span>'
+        pct = _finite(stock.get("pct"))
+        if np.isfinite(pct):
+            pct_class = "up" if pct > 0 else ("down" if pct < 0 else "flat")
+            pct_html = f'<span class="tile-pct {pct_class}">{pct:+.2f}%</span>'
         else:
-            pct_html = ""
-        boards = [str(b) for b in (stock.get("boards") or []) if b]
-        board_html = ""
-        if boards:
-            board_name = boards[0]
-            board_html = (
-                f'<span class="affect-tag" title="{html.escape("、".join(boards))}">'
-                f'{html.escape(board_name[:14])}{"…" if len(board_name) > 14 else ""}</span>'
-            )
-        reason = html.escape(str(stock.get("reason", "")))
-        items.append(
-            f'<a class="affect-stock" href="{href}" target="_blank" rel="noopener" title="{reason}">'
-            f'<span class="affect-name">{name}</span>'
-            f'<span class="affect-code">{code}</span>'
-            f"{pct_html}{board_html}</a>"
+            pct_html = '<span class="tile-pct flat">—</span>'
+        badge = str(stock.get("badge", "") or "")
+        badge_kind = html.escape(str(stock.get("badge_kind", "") or ""))
+        badge_html = (
+            f'<span class="tile-badge {badge_kind}">{html.escape(badge)}</span>'
+            if badge
+            else ""
         )
-    note = "标题/摘要提及优先，题材成分按概念重合度与当日涨幅排序；点名称查看个股详情"
-    if total > len(stocks):
-        note = f"共匹配 {total} 只，展示权重最高的 {len(stocks)} 只；{note}"
-    return (
-        '<details class="rank-detail rank-affect">'
-        f"<summary>可能影响成份股 · {total} 只</summary>"
-        f'<div class="affect-list">{"".join(items)}</div>'
-        f'<div class="affect-note">{note}</div>'
-        "</details>"
+        tiles.append(
+            f'<a class="stock-tile" href="{href}" target="_blank" rel="noopener">'
+            f'<span class="tile-name" title="{name}">{name}</span>'
+            f"{pct_html}"
+            f'<span class="tile-code">{code}</span>'
+            f"{badge_html}</a>"
+        )
+    return f'<div class="stock-grid">{"".join(tiles)}</div>'
+
+
+def load_news_detail(title: str, limit_concepts: int = 4) -> dict | None:
+    """按标题读取单条快讯的消息详情：提及个股与可能影响概念的五类成份股。"""
+    news = with_tags(fetch_news())
+    if news is None or news.empty:
+        return None
+    hit = news[news["title"].astype(str) == str(title)]
+    if hit.empty:
+        return None
+    row = hit.iloc[0]
+    tags = list(row.get("tags", []) or [])
+    boards = select_affected_concepts(tags, limit=limit_concepts)
+
+    _, board_codes = load_concept_members()
+    _, _, code_to_name, _ = _name_matcher()
+    title_hits = _mentioned_codes(_norm(str(row["title"])))
+    summary_hits = _mentioned_codes(_norm(str(row.get("summary", "") or ""))) - title_hits
+
+    wanted: list[str] = []
+    for board in boards:
+        for code in board_codes.get(board, []):
+            if code not in wanted:
+                wanted.append(code)
+    for code in sorted(title_hits) + sorted(summary_hits):
+        if code not in wanted:
+            wanted.append(code)
+    quotes = fetch_latest_prices(wanted) if wanted else {}
+
+    trade_date = db.get_latest_date()
+    concepts = build_concept_analysis(boards, quotes=quotes, trade_date=trade_date)
+
+    mentioned: list[dict] = []
+    for hits, reason in ((title_hits, "标题提及"), (summary_hits, "摘要提及")):
+        for code in sorted(hits):
+            quote = quotes.get(code) or {}
+            mentioned.append({
+                "code": code,
+                "name": code_to_name.get(code) or code,
+                "pct": _finite(quote.get("pct")),
+                "reason": reason,
+            })
+
+    pub = row.get("pub_time")
+    pub_text = (
+        pub.strftime("%Y-%m-%d %H:%M")
+        if isinstance(pub, pd.Timestamp) and not pd.isna(pub)
+        else ""
     )
+    return {
+        "title": str(row["title"]),
+        "summary": str(row.get("summary", "") or "").strip(),
+        "tags": tags,
+        "source": str(row.get("source", "") or ""),
+        "pub_text": pub_text,
+        "concepts": concepts,
+        "mentioned": mentioned,
+        "trade_date": trade_date or "",
+    }
 
 
 def rank_card_html(
     row: pd.Series,
     index: int,
-    affected: dict | None = None,
-    stock_url=None,
+    concepts: list[str] | None = None,
+    news_url: str | None = None,
 ) -> str:
-    """生成消息面榜单卡片 HTML；affected 为可能影响成份股展开区数据。"""
+    """生成消息面榜单卡片 HTML；concepts 为可能影响的概念名称列表，news_url 指向消息详情。"""
     rank = index + 1
     top_class = f" top{rank}" if rank <= 3 else ""
     tags = row.get("tags", []) or []
@@ -672,7 +828,12 @@ def rank_card_html(
         f'<span class="news-tag {"hot" if i < 2 else ""}">{html.escape(str(t))}</span>'
         for i, t in enumerate(tags[:5])
     )
-    title = html.escape(str(row.get("title", "")))
+    raw_title = html.escape(str(row.get("title", "")))
+    title = (
+        f'<a class="news-title-link" href="{html.escape(news_url)}">{raw_title}</a>'
+        if news_url
+        else raw_title
+    )
     summary = html.escape(str(row.get("summary", "") or "").strip())
     if len(summary) > 80:
         summary_html = (
@@ -683,7 +844,22 @@ def rank_card_html(
         summary_html = f'<div class="rank-summary">{summary}</div>'
     else:
         summary_html = ""
-    stock_html = _affected_html(affected, stock_url=stock_url)
+    concept_names = [str(name) for name in (concepts or []) if name]
+    link_html = ""
+    if news_url:
+        label = "查看成份股 →" if concept_names else "查看消息详情 →"
+        link_html = f'<a class="news-affect-link" href="{html.escape(news_url)}">{label}</a>'
+    if concept_names:
+        concept_html = (
+            '<div class="news-affect-line">'
+            f'<span class="news-affect-label">可能影响 {len(concept_names)} 个概念</span>'
+            f'<span class="news-affect-names">{html.escape("、".join(concept_names))}</span>'
+            f"{link_html}</div>"
+        )
+    elif link_html:
+        concept_html = f'<div class="news-affect-line">{link_html}</div>'
+    else:
+        concept_html = ""
     pub = row.get("pub_time")
     pub_text = pub.strftime("%m-%d %H:%M") if isinstance(pub, pd.Timestamp) and not pd.isna(pub) else ""
     source = html.escape(str(row.get("source", "")))
@@ -693,8 +869,8 @@ def rank_card_html(
         f'<div class="rank-body">'
         f'<div class="rank-title">{title}</div>'
         f'<div class="rank-tags">{tag_html}</div>'
+        f"{concept_html}"
         f"{summary_html}"
-        f"{stock_html}"
         f'<div class="rank-meta">{pub_text} · {source}</div>'
         f'</div></div>'
     )

@@ -89,16 +89,74 @@ THEME_CSS = """
   .rank-detail summary::after {{ content:'⌄'; margin-left:4px; }}
   .rank-detail[open] summary::after {{ content:'⌃'; }}
   .rank-detail p {{ color:#a9b6c9; font-size:12px; line-height:1.6; margin:5px 0 0; }}
-  .rank-affect summary {{ color:#8fd0ff; }}
-  .affect-list {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }}
-  .affect-stock {{ display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:8px;
-                   background:#101a2b; border:1px solid #1e2c42; font-size:12px;
-                   color:#d7dfec; text-decoration:none !important; white-space:nowrap; }}
-  .affect-stock:hover {{ border-color:#4aa3df; }}
-  .affect-name {{ color:#8fd0ff; font-weight:600; }}
-  .affect-code {{ color:#6f7f96; font-size:11px; }}
-  .affect-tag {{ color:#b9a8ff; font-size:10.5px; }}
-  .affect-note {{ color:#6f7f96; font-size:11px; margin-top:6px; line-height:1.5; }}
+  /* 消息面 → 消息详情 链接行 */
+  .news-title-link {{ color: inherit !important; text-decoration: none !important; }}
+  .news-title-link:hover {{ color: #8fd0ff !important; }}
+  .news-affect-line {{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:7px;
+                       font-size:12px; line-height:1.5; }}
+  .news-affect-label {{ color:#b9a8ff; font-weight:600; }}
+  .news-affect-names {{ color:#a9b6c9; }}
+  .news-affect-link {{ color:#8fd0ff !important; text-decoration:none !important; margin-left:auto;
+                       white-space:nowrap; font-weight:600; }}
+  .news-affect-link:hover {{ color:#fff !important; }}
+
+  /* 消息详情页：顶部返回/分享、标题卡、概念卡与四列成份股方块 */
+  .st-key-detail_topbar .detail-back {{ display:inline-flex; align-items:center; height:34px; padding:0 12px;
+    border-radius:999px; background:#121927; border:1px solid #232b3a; color:#d7dfec !important;
+    font-size:13px; text-decoration:none !important; white-space:nowrap; }}
+  .st-key-detail_topbar .detail-back:hover {{ border-color:#6c4bd8; color:#fff !important; }}
+  .st-key-detail_topbar [data-testid="stColumn"] {{ min-width:0 !important; }}
+  .st-key-detail_topbar [data-testid="stHorizontalBlock"] {{ align-items:center; gap:.5rem; }}
+  .st-key-detail_topbar button {{ background:#121927 !important; border:1px solid #232b3a !important;
+    border-radius:999px !important; color:#d7dfec !important; min-height:34px !important; height:34px;
+    padding:0 12px !important; font-size:13px !important; width:100%; }}
+  .st-key-detail_topbar button:hover {{ border-color:#6c4bd8 !important; color:#fff !important; }}
+  .st-key-detail_topbar [data-testid="stPopover"] {{ width:100%; }}
+  .detail-hero {{ display:flex; gap:14px; align-items:stretch; background:#05070d;
+    border:1px solid #1b2230; border-radius:16px; padding:16px 18px; margin:8px 0 14px; }}
+  .detail-hero-tag {{ flex:none; align-self:flex-start; display:flex; align-items:center;
+    justify-content:center; writing-mode:vertical-rl; letter-spacing:3px;
+    background:linear-gradient(180deg,#ff5b5b,#d92d2d); color:#fff; font-size:12px; font-weight:700;
+    border-radius:8px; padding:10px 7px; }}
+  .detail-hero-body {{ flex:1; min-width:0; }}
+  .detail-hero-title {{ color:#f4f6fb; font-size:19px; font-weight:800; line-height:1.5; }}
+  .detail-hero-meta {{ color:#7c8aa0; font-size:11.5px; margin-top:8px; }}
+  .detail-hero-summary {{ color:#a9b6c9; font-size:12.5px; line-height:1.7; margin:-4px 0 14px;
+    padding:0 4px; }}
+  .detail-hero-tags {{ margin-top:2px; }}
+  .detail-mention-row {{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:-4px 0 12px; }}
+  .detail-mention-label {{ color:#8b9ab3; font-size:11.5px; }}
+  .concept-card {{ background:#0e1420; border:1px solid #1b2230; border-radius:14px;
+    padding:12px 14px; margin-bottom:10px; }}
+  .concept-head {{ display:flex; align-items:center; justify-content:space-between; gap:10px;
+    margin-bottom:10px; }}
+  .concept-name {{ color:#eef2f9; font-size:15px; font-weight:700; }}
+  .concept-name::before {{ content:''; display:inline-block; width:3px; height:13px; margin-right:7px;
+    border-radius:2px; background:#b18cff; vertical-align:-2px; }}
+  .concept-meta {{ color:#7c8aa0; font-size:11px; white-space:nowrap; }}
+  .concept-empty {{ color:#6f7f96; font-size:12px; padding:14px 4px; }}
+  .stock-grid {{ display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; }}
+  .stock-tile {{ position:relative; display:flex; flex-direction:column; align-items:center; gap:3px;
+    padding:9px 4px 8px; background:#131c2c; border:1px solid #1e2a3e; border-radius:10px;
+    text-decoration:none !important; min-width:0; }}
+  .stock-tile:hover {{ border-color:#6c4bd8; background:#172133; }}
+  .tile-name {{ color:#eef2f9; font-size:13px; font-weight:700; max-width:100%; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; }}
+  .tile-pct {{ font-size:12.5px; font-weight:700; }}
+  .tile-code {{ color:#6f7f96; font-size:10px; }}
+  .tile-badge {{ position:absolute; top:-6px; right:-4px; padding:1px 6px; border-radius:999px;
+    font-size:9.5px; font-weight:700; line-height:1.4; white-space:nowrap; }}
+  .tile-badge.zt {{ background:#ff4d4f; color:#fff; }}
+  .tile-badge.vol {{ background:#1e6bff; color:#fff; }}
+  .tile-badge.mv {{ background:#7a5cff; color:#fff; }}
+  .detail-tab-spacer {{ height:86px; }}
+  .st-key-detail_tabs {{ position:fixed; left:0; right:0; bottom:64px; z-index:999;
+    background:#0d1220; border-top:1px solid #232b3a; padding:6px 10px; }}
+  .st-key-detail_tabs [data-testid="stButtonGroup"],
+  .st-key-detail_tabs [data-testid="stPills"] {{ width:100%; justify-content:center;
+    gap:6px; flex-wrap:nowrap; }}
+  .st-key-detail_tabs button {{ border-radius:999px !important; font-size:13px !important;
+    padding:5px 14px !important; min-height:34px; }}
   .bottom-nav {{
     position: fixed; bottom: 0; left: 0; right: 0; height: 64px; z-index: 1000;
     display: flex; justify-content: space-around; align-items: center;
@@ -219,9 +277,28 @@ THEME_CSS = """
     .rank-num {{ min-width: 22px; font-size: 18px; }}
     .rank-title {{ font-size: 13px; }}
     .news-tag {{ font-size: 11px; padding: 2px 7px; margin-top: 5px; }}
-    .affect-stock {{ font-size: 11px; padding: 3px 7px; gap: 4px; }}
-    .affect-code {{ font-size: 10px; }}
-    .affect-tag {{ font-size: 9.5px; }}
+    .news-affect-line {{ font-size: 11px; gap: 5px; }}
+    .news-affect-link {{ margin-left: 0; }}
+    .st-key-detail_topbar .detail-back {{ height: 32px; padding: 0 10px; font-size: 12px; }}
+    .st-key-detail_topbar button {{ height: 32px !important; min-height: 32px !important;
+                                    padding: 0 10px !important; font-size: 12px !important; }}
+    .detail-hero {{ padding: 12px; gap: 10px; border-radius: 12px; }}
+    .detail-hero-tag {{ font-size: 11px; padding: 8px 5px; letter-spacing: 2px; }}
+    .detail-hero-title {{ font-size: 15.5px; }}
+    .detail-hero-summary {{ font-size: 11.5px; }}
+    .concept-card {{ padding: 10px; }}
+    .concept-name {{ font-size: 13.5px; }}
+    .concept-meta {{ font-size: 10px; }}
+    .stock-grid {{ gap: 5px; }}
+    .stock-tile {{ padding: 7px 2px 6px; border-radius: 8px; }}
+    .tile-name {{ font-size: 11.5px; }}
+    .tile-pct {{ font-size: 11px; }}
+    .tile-code {{ display: none; }}
+    .tile-badge {{ font-size: 8.5px; padding: 0 4px; top: -5px; right: -2px; }}
+    .detail-tab-spacer {{ height: 92px; }}
+    .st-key-detail_tabs {{ padding: 5px 6px; }}
+    .st-key-detail_tabs button {{ font-size: 11.5px !important; padding: 4px 8px !important;
+                                  flex: 1 1 0; }}
     .rank-meta {{ font-size: 10px; }}
     .chip {{ font-size: 0.72rem; padding: 2px 8px; margin: 2px 3px 2px 0; }}
     /* 指标卡压缩，横向等分排布，避免大字号挤成几屏 */
