@@ -7,7 +7,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from data_pipeline.stock_kline import load_kline, resolve_name
-from web.components.ui import PLOTLY_CONFIG
+from web.components.ui import PLOTLY_CONFIG, eastmoney_link_html
 
 
 def render_kline(code: str, name: str = "", height: int = 460, show_metrics: bool = True) -> bool:
@@ -28,6 +28,7 @@ def render_kline(code: str, name: str = "", height: int = 460, show_metrics: boo
         c3.metric("近20日", f"{(float(last['close']) / float(kline.iloc[-min(21, len(kline))]['close']) - 1) * 100:+.1f}%")
         c4.metric("区间最高", f"{float(kline['high'].max()):.2f}")
         st.caption(f"{name} · {code} · 数据区间 {kline['date'].iloc[0]:%Y-%m-%d} ~ {kline['date'].iloc[-1]:%Y-%m-%d} · 腾讯前复权日线")
+    st.markdown(eastmoney_link_html(code), unsafe_allow_html=True)
 
     chart = kline.copy()
     for window in (5, 10, 20):

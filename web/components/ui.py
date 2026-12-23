@@ -74,6 +74,90 @@ def stock_link(code: object, name: object) -> str:
     )
 
 
+def _code6(code: object) -> str:
+    text = str(code or "").strip()
+    if text.isdigit():
+        return text.zfill(6)
+    try:
+        return f"{int(float(text)):06d}"
+    except (TypeError, ValueError):
+        return text.zfill(6)
+
+
+def _eastmoney_parts(code: object) -> tuple[str, str, str]:
+    """返回 (东财网页前缀, 东财 App 市场号, 六位代码)：沪市 sh/1，深市与北交所 sz|bj/0。"""
+    from data_pipeline.stock_kline import market_prefix
+
+    code_text = _code6(code)
+    prefix = "bj" if code_text.startswith("92") else market_prefix(code_text)
+    market = "1" if prefix == "sh" else "0"
+    return prefix, market, code_text
+
+
+def _client_platform() -> str:
+    """从当前请求 User-Agent 识别移动端系统：ios / android / ""。"""
+    try:
+        import streamlit as st
+
+        headers = st.context.headers
+        ua = str(headers.get("User-Agent") or "")
+        if not ua:
+            for key, value in headers.items():
+                if str(key).lower() == "user-agent":
+                    ua = str(value or "")
+                    break
+    except Exception:  # noqa: BLE001 - 裸运行环境没有 ScriptRunContext
+        return ""
+    ua = ua.lower()
+    if any(tag in ua for tag in ("iphone", "ipad", "ipod")):
+        return "ios"
+    if "android" in ua:
+        return "android"
+    return ""
+
+
+def _eastmoney_web_url(prefix: str, code_text: str) -> str:
+    if prefix == "bj":
+        return f"https://quote.eastmoney.com/bj/{code_text}.html"
+    return f"https://quote.eastmoney.com/{prefix}{code_text}.html"
+
+
+def eastmoney_quote_url(code: object) -> str:
+    """东方财富网页行情页链接，PC 与手机浏览器均可打开。"""
+    prefix, _, code_text = _eastmoney_parts(code)
+    return _eastmoney_web_url(prefix, code_text)
+
+
+def eastmoney_app_url(code: object) -> str:
+    """东方财富 App 个股行情深链；非移动端回退到东财网页行情页。"""
+    prefix, market, code_text = _eastmoney_parts(code)
+    platform = _client_platform()
+    if platform == "ios":
+        return f"eastmoney://page/stockpage?code={code_text}&market={market}"
+    if platform == "android":
+        return f"dfcft://stock?market={market}&code={code_text}"
+    return _eastmoney_web_url(prefix, code_text)
+
+
+def eastmoney_link_html(code: object) -> str:
+    """K 线区域下方的东方财富入口：手机端唤起 App，另附东财网页行情回退。"""
+    app_url = eastmoney_app_url(code)
+    web_url = eastmoney_quote_url(code)
+    if app_url != web_url:
+        links = [
+            f'<a class="stock-link" href="{_esc(app_url)}" rel="noopener">'
+            "在东方财富 APP 看 K 线 →</a>",
+            f'<a class="stock-link ext-fallback" href="{_esc(web_url)}" '
+            f'target="_blank" rel="noopener">东财网页行情</a>',
+        ]
+    else:
+        links = [
+            f'<a class="stock-link" href="{_esc(web_url)}" target="_blank" '
+            'rel="noopener">东方财富网页看 K 线 →</a>',
+        ]
+    return f'<div class="ext-links">{"".join(links)}</div>'
+
+
 def pills(items: Iterable[tuple[str, str]], active: str = "") -> str:
     """渲染一行胶囊标签；items 为 (文本, 颜色) 序列。"""
     spans = []
