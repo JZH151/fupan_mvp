@@ -23,6 +23,8 @@ from web.components.ui import download_csv
 
 apply_theme("home")
 st.title("自动选股")
+st.markdown('<a class="stock-link" href="/涨停回调">低吸视角：涨停回调选股 →</a>',
+            unsafe_allow_html=True)
 trade_date = render_sidebar()
 if not trade_date:
     st.stop()
