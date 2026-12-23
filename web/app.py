@@ -453,6 +453,10 @@ def render_sidebar() -> str | None:
                 color_chip("连板梯队", "#ff4d4f"), color_chip("昨涨停表现", "#ff7a45"),
                 color_chip("历史回测", "#36d1dc"),
                 color_chip("自动选股", "#ff7a45"),
+                color_chip("自选股", "#ffb020"),
+                color_chip("复盘笔记", "#16b979"),
+                color_chip("多股对比", "#2f6fed"),
+                color_chip("自定义看板", "#a855f7"),
             ]
         ),
         unsafe_allow_html=True,

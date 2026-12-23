@@ -10,12 +10,18 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd
 import streamlit as st
+from urllib.parse import quote
 
 st.set_page_config(page_title="个股详情 · fupan_mvp", page_icon="📈", layout="wide",
                    initial_sidebar_state="auto")
 
 from data_pipeline import db
 from data_pipeline.stock_kline import load_kline, resolve_name, search_stocks
+from data_pipeline.watchlist import (
+    add as add_watchlist,
+    in_watchlist,
+    remove as remove_watchlist,
+)
 from web.app import apply_theme, color_chip
 from web.components.kline_chart import render_kline
 from web.components.ui import stock_link
@@ -62,6 +68,31 @@ st.markdown(
     ),
     unsafe_allow_html=True,
 )
+
+w1, w2 = st.columns([1, 1.6])
+if in_watchlist(code):
+    if w1.button("⭐ 已自选 · 点击移除", use_container_width=True):
+        remove_watchlist(code)
+        st.rerun()
+else:
+    if w1.button("☆ 加入自选", use_container_width=True):
+        add_watchlist(code, name)
+        st.rerun()
+compare_codes = st.session_state.setdefault("compare_codes", [])
+if w2.button("加入多股对比", use_container_width=True, key="add_compare_btn"):
+    if code not in compare_codes:
+        compare_codes.append(code)
+    st.rerun()
+if compare_codes:
+    shown = compare_codes[:5]
+    q_codes = ",".join(shown)
+    st.markdown(
+        f'<a class="stock-link" href="/{quote("多股对比")}?codes={q_codes}">'
+        f'对比已选 {len(shown)} 只（{q_codes}）→</a>',
+        unsafe_allow_html=True,
+    )
+st.markdown('<a class="stock-link" href="/自选股">查看自选股 →</a>', unsafe_allow_html=True)
+
 render_kline(code, name, height=520, show_metrics=True)
 
 with st.expander("最近 20 个交易日明细"):

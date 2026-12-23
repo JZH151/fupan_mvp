@@ -160,13 +160,19 @@ def load_sentiment(trade_date: str, ensure: bool = True) -> dict:
     return df.iloc[0].to_dict()
 
 
+SENTIMENT_VERSION = "2"  # 2: 赚钱效应改为昨涨停真实溢价口径
+
+
 def compute_all_sentiment(force: bool = False) -> pd.DataFrame:
-    """为库内全部交易日补算情绪指标。"""
+    """为库内全部交易日补算情绪指标；口径升级时自动重算旧库数据。"""
     dates = sorted(db.get_available_dates())
     existing = set(db.read_table("market_sentiment")["trade_date"].tolist()) if not db.read_table("market_sentiment").empty else set()
+    need_upgrade = db.get_meta("sentiment_version") != SENTIMENT_VERSION
     for date in dates:
-        if force or date not in existing:
+        if force or need_upgrade or date not in existing:
             compute_sentiment(date)
+    if need_upgrade:
+        db.set_meta("sentiment_version", SENTIMENT_VERSION)
     return db.read_table("market_sentiment").sort_values("trade_date")
 
 

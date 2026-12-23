@@ -351,6 +351,24 @@ SCHEMA: dict[str, str] = {
             updated_at TEXT,
             PRIMARY KEY (trade_date, board_name)
         )""",
+    "watchlist": """
+        CREATE TABLE IF NOT EXISTS watchlist (
+            code       TEXT NOT NULL PRIMARY KEY,
+            name       TEXT,
+            group_name TEXT,
+            note       TEXT,
+            added_at   TEXT,
+            added_date TEXT
+        )""",
+    "review_note": """
+        CREATE TABLE IF NOT EXISTS review_note (
+            trade_date TEXT NOT NULL,
+            topic      TEXT NOT NULL,
+            content    TEXT,
+            tags       TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (trade_date, topic)
+        )""",
     "meta": """
         CREATE TABLE IF NOT EXISTS meta (
             key   TEXT PRIMARY KEY,
@@ -382,6 +400,8 @@ PK: dict[str, tuple[str, ...]] = {
     "lhb_daily": ("trade_date", "code"),
     "fund_flow_daily": ("trade_date", "code"),
     "concept_fund_flow_daily": ("trade_date", "board_name"),
+    "watchlist": ("code",),
+    "review_note": ("trade_date", "topic"),
     "meta": ("key",),
 }
 
@@ -390,7 +410,7 @@ DATE_PARTITIONED = {
     "concept_board_daily", "concept_member_daily", "limit_up", "board_tier", "tier_event",
     "promotion", "sector_heat", "market_sentiment", "index_daily",
     "market_breadth", "stock_daily", "backtest_result", "factor_daily",
-    "lhb_daily", "fund_flow_daily", "concept_fund_flow_daily",
+    "lhb_daily", "fund_flow_daily", "concept_fund_flow_daily", "review_note",
 }
 
 
