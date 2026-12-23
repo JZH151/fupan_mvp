@@ -357,6 +357,15 @@ def _migrate_columns(conn: sqlite3.Connection) -> None:
         for name, col_type in columns:
             if name not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {col_type}")
+                if table == "limit_up" and name == "last_seal_time":
+                    # 旧库已有 rows 时从涨停池回填最后封板时间
+                    conn.execute(
+                        "UPDATE limit_up SET last_seal_time = ("
+                        "SELECT zt_pool.last_seal_time FROM zt_pool "
+                        "WHERE zt_pool.trade_date = limit_up.trade_date "
+                        "AND zt_pool.code = limit_up.code) "
+                        "WHERE last_seal_time IS NULL OR last_seal_time = ''"
+                    )
 
 
 _db_initialized = False
