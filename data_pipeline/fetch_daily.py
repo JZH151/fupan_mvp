@@ -113,11 +113,35 @@ def get_recent_trade_dates(n: int = 5, end: str | None = None) -> list[str]:
 # --------------------------------------------------------------------------- #
 # 行情 / 涨停池
 # --------------------------------------------------------------------------- #
-def fetch_spot_snapshot() -> pd.DataFrame:
-    """全市场 A 股日终快照（ak.stock_zh_a_spot_em）。"""
-    df = safe_call(ak.stock_zh_a_spot_em)
-    if df is None or df.empty:
+def _spot_snapshot_tx() -> pd.DataFrame:
+    """腾讯全市场快照兜底（东财 push2 限流时使用）。"""
+    raw = safe_call(ak.stock_zh_a_spot_tx, tries=2)
+    if raw is None or raw.empty or "zdf" not in raw.columns:
         return pd.DataFrame()
+    code = raw["code"].astype(str).str.extract(r"(\d{6})", expand=False)
+    close = pd.to_numeric(raw.get("zxj"), errors="coerce")
+    pct = pd.to_numeric(raw["zdf"], errors="coerce")
+    out = pd.DataFrame({
+        "code": code,
+        "name": raw["name"].astype(str) if "name" in raw.columns else "",
+        "close": close,
+        "pct": pct,
+        "open": np.nan,
+        "high": np.nan,
+        "low": np.nan,
+        "prev_close": close / (1 + pct / 100),
+        "amount": pd.to_numeric(raw.get("turnover"), errors="coerce") * 1e4,
+        "turnover": pd.to_numeric(raw.get("hsl"), errors="coerce"),
+        "amplitude": pd.to_numeric(raw.get("zf"), errors="coerce"),
+    })
+    return out[out["code"].notna() & (out["code"] != "000000")].drop_duplicates("code", keep="last")
+
+
+def fetch_spot_snapshot() -> pd.DataFrame:
+    """全市场 A 股日终快照（东财优先，限流时退回腾讯快照）。"""
+    df = safe_call(ak.stock_zh_a_spot_em, tries=2)
+    if df is None or df.empty:
+        return _spot_snapshot_tx()
     out = pd.DataFrame(
         {
             "code": _code(df),
@@ -246,21 +270,31 @@ def fetch_stock_history(codes: Iterable[str], trade_date: str, max_workers: int 
                 adjust="qfq", tries=2,
             )
             if df is not None and not df.empty:
-                last = df.iloc[-1]
-                prev = df.iloc[-2] if len(df) >= 2 else None
-                close = float(_num(df.iloc[[-1]], ("close",), np.nan).iloc[0])
-                prev_close = float(_num(df.iloc[[-2]], ("close",), np.nan).iloc[0]) if prev is not None else np.nan
+                dates = df["date"].astype(str).str.replace("-", "", regex=False)
+                hit = df.index[dates == ak_date]
+                if len(hit) == 0:
+                    return pd.DataFrame()
+                pos = int(df.index.get_loc(hit[-1]))
+                prev = df.iloc[pos - 1] if pos > 0 else None
+                close = float(_num(df.iloc[[pos]], ("close",), np.nan).iloc[0])
+                prev_close = float(_num(df.iloc[[pos - 1]], ("close",), np.nan).iloc[0]) if prev is not None else np.nan
                 pct = (close / prev_close - 1) * 100 if np.isfinite(prev_close) and prev_close > 0 else np.nan
-                turnover_raw = _num(df.iloc[[-1]], ("turnover",), np.nan).iloc[0]
+                open_ = float(_num(df.iloc[[pos]], ("open",), np.nan).iloc[0])
+                turnover_raw = _num(df.iloc[[pos]], ("turnover",), np.nan).iloc[0]
+                amplitude = (float(_num(df.iloc[[pos]], ("high",), np.nan).iloc[0])
+                             - float(_num(df.iloc[[pos]], ("low",), np.nan).iloc[0])) / prev_close * 100 \
+                    if np.isfinite(prev_close) and prev_close > 0 else np.nan
                 return pd.DataFrame([{
                     "trade_date": trade_date, "code": code, "name": "",
-                    "open": float(_num(df.iloc[[-1]], ("open",), np.nan).iloc[0]),
-                    "high": float(_num(df.iloc[[-1]], ("high",), np.nan).iloc[0]),
-                    "low": float(_num(df.iloc[[-1]], ("low",), np.nan).iloc[0]),
+                    "open": open_,
+                    "high": float(_num(df.iloc[[pos]], ("high",), np.nan).iloc[0]),
+                    "low": float(_num(df.iloc[[pos]], ("low",), np.nan).iloc[0]),
                     "close": close, "prev_close": prev_close, "pct": pct,
-                    "amount": float(_num(df.iloc[[-1]], ("amount",), np.nan).iloc[0]),
+                    "amount": float(_num(df.iloc[[pos]], ("amount",), np.nan).iloc[0]),
                     "turnover": float(turnover_raw * 100) if np.isfinite(turnover_raw) else np.nan,
-                    "amplitude": np.nan,
+                    "amplitude": amplitude,
+                    "gap_pct": (open_ / prev_close - 1) * 100
+                    if np.isfinite(open_) and np.isfinite(prev_close) and prev_close > 0 else np.nan,
                 }])
         if df is None or df.empty:
             return pd.DataFrame()
@@ -644,6 +678,21 @@ def initialize(
     else:
         _emit(progress, "已跳过历史 OHLC 逐股拉取（FUPAN_FETCH_HIST_OHLC=0）")
 
+    _emit(progress, "正在补齐龙虎榜与资金流…")
+    for trade_date in available:
+        try:
+            from data_pipeline.lhb import fetch_lhb
+
+            fetch_lhb(trade_date)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{trade_date} 龙虎榜: {exc}")
+    try:
+        from data_pipeline.fund_flow import fetch_fund_flow
+
+        fetch_fund_flow(latest)
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"{latest} 资金流: {exc}")
+
     _emit(progress, "正在获取概念板块历史行情…")
     counts = _board_zt_counts(available)
     hot_boards = counts.head(120).index.tolist() if not counts.empty else []
@@ -810,12 +859,33 @@ def refresh_latest(days: int | None = None, force: bool = False, progress: Progr
             db.save_df("zb_pool", zb, trade_date=trade_date)
 
         zt_codes = zt["code"].tolist()
+        if trade_date == latest:
+            try:
+                spot = fetch_spot_snapshot()
+                if not spot.empty:
+                    spot.insert(0, "trade_date", trade_date)
+                    db.save_df("daily_quote", spot, trade_date=trade_date, replace_partition=False)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{trade_date} 全市场快照: {exc}")
         try:
             hist = fetch_stock_history(zt_codes, trade_date, max_workers=8)
             if not hist.empty:
                 db.save_df("daily_quote", hist, trade_date=trade_date, replace_partition=False)
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{trade_date} 行情补齐: {exc}")
+        try:
+            from data_pipeline.lhb import fetch_lhb
+
+            fetch_lhb(trade_date)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{trade_date} 龙虎榜: {exc}")
+        if trade_date == latest:
+            try:
+                from data_pipeline.fund_flow import fetch_fund_flow
+
+                fetch_fund_flow(trade_date)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{trade_date} 资金流: {exc}")
 
         db.clear_computed(trade_date)
         try:

@@ -326,6 +326,14 @@ def auto_refresh() -> dict:
                 "errors": [f"自动检查最新交易日失败：{exc}"],
             }
     try:
+        from data_pipeline.market_data import refresh_market_data
+
+        # 仅在发现新交易日时补齐指数/宽度；常规页面打开不触发全市场快照，避免首屏变慢
+        if result.get("updated"):
+            refresh_market_data()
+    except Exception:  # noqa: BLE001 - 市场数据缺失不应阻塞页面
+        pass
+    try:
         from data_pipeline.sentiment import compute_all_sentiment
 
         compute_all_sentiment()
@@ -442,7 +450,8 @@ def render_sidebar() -> str | None:
             [
                 color_chip("消息面", "#2f6fed"), color_chip("情绪周期", "#16b979"),
                 color_chip("题材轮动", "#a855f7"), color_chip("大数据", "#ffb020"),
-                color_chip("连板梯队", "#ff4d4f"), color_chip("历史回测", "#36d1dc"),
+                color_chip("连板梯队", "#ff4d4f"), color_chip("昨涨停表现", "#ff7a45"),
+                color_chip("历史回测", "#36d1dc"),
                 color_chip("自动选股", "#ff7a45"),
             ]
         ),
@@ -512,6 +521,13 @@ def _overview(date: str) -> None:
         sentiment = {}
     if sentiment:
         phase = str(sentiment.get("phase") or "—")
+        premium = sentiment.get("premium_rate")
+        if premium is not None and pd.notna(premium):
+            earn_label = f"昨涨停溢价 {float(premium) * 100:+.2f}%"
+            earn_color = "#ff5b5b" if float(premium) > 0 else "#16b979"
+        else:
+            earn_label = f"连板延续 {(float(sentiment.get('continuity_rate') or 0) * 100):.1f}%"
+            earn_color = "#16b979"
         st.markdown(
             "".join(
                 [
@@ -519,10 +535,7 @@ def _overview(date: str) -> None:
                         f"情绪温度 {float(sentiment.get('sentiment_score') or 0):.0f} · {phase}",
                         PHASE_COLORS.get(phase, "#a855f7"),
                     ),
-                    color_chip(
-                        f"赚钱效应 {(float(sentiment.get('continuity_rate') or 0) * 100):.1f}%",
-                        "#16b979",
-                    ),
+                    color_chip(earn_label, earn_color),
                     color_chip(
                         f"炸板率 {(float(sentiment.get('break_rate') or 0) * 100):.1f}%",
                         "#ff4d4f",

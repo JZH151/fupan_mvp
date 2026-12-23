@@ -39,6 +39,7 @@ SCHEMA: dict[str, str] = {
             amount     REAL,
             turnover   REAL,
             amplitude  REAL,
+            gap_pct    REAL,
             PRIMARY KEY (trade_date, code)
         )""",
     "zt_pool": """
@@ -301,6 +302,55 @@ SCHEMA: dict[str, str] = {
             gate_level      TEXT,
             PRIMARY KEY (trade_date, code, mode)
         )""",
+    "lhb_daily": """
+        CREATE TABLE IF NOT EXISTS lhb_daily (
+            trade_date       TEXT NOT NULL,
+            code             TEXT NOT NULL,
+            name             TEXT,
+            close            REAL,
+            pct              REAL,
+            net_buy          REAL,
+            buy_amount       REAL,
+            sell_amount      REAL,
+            amount           REAL,
+            net_ratio        REAL,
+            turnover         REAL,
+            inst_net_buy     REAL,
+            inst_buy_count   INTEGER,
+            inst_sell_count  INTEGER,
+            reason           TEXT,
+            post_1d          REAL,
+            post_5d          REAL,
+            updated_at       TEXT,
+            PRIMARY KEY (trade_date, code)
+        )""",
+    "fund_flow_daily": """
+        CREATE TABLE IF NOT EXISTS fund_flow_daily (
+            trade_date TEXT NOT NULL,
+            code       TEXT NOT NULL,
+            name       TEXT,
+            pct        REAL,
+            turnover   REAL,
+            inflow     REAL,
+            outflow    REAL,
+            net_amount REAL,
+            amount     REAL,
+            source     TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (trade_date, code)
+        )""",
+    "concept_fund_flow_daily": """
+        CREATE TABLE IF NOT EXISTS concept_fund_flow_daily (
+            trade_date TEXT NOT NULL,
+            board_name TEXT NOT NULL,
+            pct        REAL,
+            inflow     REAL,
+            outflow    REAL,
+            net_amount REAL,
+            leader     TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (trade_date, board_name)
+        )""",
     "meta": """
         CREATE TABLE IF NOT EXISTS meta (
             key   TEXT PRIMARY KEY,
@@ -329,6 +379,9 @@ PK: dict[str, tuple[str, ...]] = {
     "stock_daily": ("trade_date", "code", "adj"),
     "backtest_result": ("trade_date", "strategy"),
     "factor_daily": ("trade_date", "code", "mode"),
+    "lhb_daily": ("trade_date", "code"),
+    "fund_flow_daily": ("trade_date", "code"),
+    "concept_fund_flow_daily": ("trade_date", "board_name"),
     "meta": ("key",),
 }
 
@@ -337,11 +390,13 @@ DATE_PARTITIONED = {
     "concept_board_daily", "concept_member_daily", "limit_up", "board_tier", "tier_event",
     "promotion", "sector_heat", "market_sentiment", "index_daily",
     "market_breadth", "stock_daily", "backtest_result", "factor_daily",
+    "lhb_daily", "fund_flow_daily", "concept_fund_flow_daily",
 }
 
 
 # 旧库缺列时自动 ALTER TABLE 补齐：表名 -> [(列名, 类型)]
 MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "daily_quote": [("gap_pct", "REAL")],
     "limit_up": [("last_seal_time", "TEXT")],
     "concept_board": [("member_count", "INTEGER"), ("sub_themes", "INTEGER")],
     "sector_heat": [

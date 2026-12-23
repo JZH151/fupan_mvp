@@ -20,6 +20,7 @@ from data_pipeline import db
 from data_pipeline.board_tier import load_board_tier
 from data_pipeline.limit_up import load_limit_up
 from data_pipeline.sector_heat import load_sector_heat
+from data_pipeline.theme_role import ROLE_COLORS, stock_roles, theme_lifecycle
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.heat_map import render_heat_map
 from web.components.kline_chart import render_kline
@@ -50,6 +51,9 @@ PAGE_CSS = """
   .concept-stats b { color: #e3e9f3; font-weight: 700; }
   .concept-stats b.up { color: #ff5b5b; } .concept-stats b.down { color: #4bd18a; }
   .concept-stats .muted { color: #5f6d84; }
+  .concept-phase { padding: 1px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
+                   color: var(--phase, #6c4bd8); background: color-mix(in srgb, var(--phase) 16%, transparent);
+                   border: 1px solid color-mix(in srgb, var(--phase) 40%, transparent); }
   @media (max-width: 768px) {
     .concept-card { padding: 8px 10px; gap: 8px; }
     .concept-title b { font-size: 13.5px; }
@@ -159,6 +163,7 @@ for col in ("member_count", "sub_themes", "up_count", "down_count", "zt_count"):
         heat[col] = 0
 heat["zt_count"] = pd.to_numeric(heat["zt_count"], errors="coerce").fillna(0).astype(int)
 heat["display_name"] = heat["board_name"].map(_clean)
+cycle = theme_lifecycle(trade_date)
 
 active = heat[heat["zt_count"] > 0].copy()
 active = active.sort_values(["zt_count", "heat_score"], ascending=False)
@@ -229,7 +234,7 @@ ctrl1, ctrl2, ctrl3 = st.columns([1.6, 1, 1])
 keyword = ctrl1.text_input("搜索概念题材", "", placeholder="输入概念名称，如 机器人 / 信创")
 board_kind = ctrl2.selectbox("板块范围", ["全部板块", "概念题材", "行业板块"])
 tab = st.pills(
-    "题材视角", ["涨停", "全部", "人气", "中军", "高标"],
+    "题材视角", ["涨停", "全部", "人气", "中军", "高标", "生命周期"],
     default="涨停", selection_mode="single", label_visibility="collapsed",
 )
 if not tab:
@@ -259,9 +264,16 @@ elif tab == "人气":
 elif tab == "中军":
     view = view[view["zt_count"] > 0].sort_values(["max_amount", "total_amount"], ascending=False)
     tab_caption = "按概念内涨停股最大成交额排序（中军股）"
-else:  # 高标
+elif tab == "高标":
     view = view[view["zt_count"] > 0].sort_values(["max_lianban", "zt_count"], ascending=False)
     tab_caption = "按概念内最高连板数排序（高标）"
+else:  # 生命周期
+    phase_order = {"启动": 0, "发酵": 1, "高潮": 2, "退潮": 3, "沉寂": 4}
+    view = view.copy()
+    view["_phase"] = view["board_name"].map(lambda b: cycle.get(str(b), {}).get("阶段", "沉寂"))
+    view["_order"] = view["_phase"].map(lambda p: phase_order.get(p, 9))
+    view = view.sort_values(["_order", "zt_count", "heat_score"], ascending=[True, False, False])
+    tab_caption = "按生命周期阶段（启动→发酵→高潮→退潮）与涨停家数排序"
 
 if view.empty:
     st.info("当前筛选条件下暂无概念题材。")
@@ -296,22 +308,27 @@ day = board_ext.get(selected_board, {}).get("stocks")
 if day is None or day.empty:
     day = _board_stocks(selected_board)
 zt_cnt = int(selected_row["zt_count"])
-st.markdown(
-    "".join(
-        [
-            color_chip(f"涨停 {zt_cnt} 家", "#ff4d4f"),
-            color_chip(f"细分题材 {int(selected_row['sub_themes'] or 0)} 个", "#a855f7"),
-            color_chip(f"成分股 {int(selected_row['member_count'] or 0)} 只", "#2f6fed"),
-            color_chip(
-                f"涨 {int(selected_row['up_count'] or 0)} / 跌 {int(selected_row['down_count'] or 0)}",
-                "#16b979",
-            ),
-            color_chip(f"板块涨幅 {float(selected_row['median_pct']):+.2f}%"
-                       if pd.notna(selected_row["median_pct"]) else "板块涨幅 —", "#ffb020"),
-        ]
+sel_cycle = cycle.get(selected_board, {})
+chips = [
+    color_chip(f"涨停 {zt_cnt} 家", "#ff4d4f"),
+    color_chip(f"细分题材 {int(selected_row['sub_themes'] or 0)} 个", "#a855f7"),
+    color_chip(f"成分股 {int(selected_row['member_count'] or 0)} 只", "#2f6fed"),
+    color_chip(
+        f"涨 {int(selected_row['up_count'] or 0)} / 跌 {int(selected_row['down_count'] or 0)}",
+        "#16b979",
     ),
-    unsafe_allow_html=True,
-)
+    color_chip(f"板块涨幅 {float(selected_row['median_pct']):+.2f}%"
+               if pd.notna(selected_row["median_pct"]) else "板块涨幅 —", "#ffb020"),
+]
+if sel_cycle:
+    chips.extend([
+        color_chip(f"生命周期 · {sel_cycle['阶段']}", sel_cycle["阶段色"]),
+        color_chip(f"持续 {sel_cycle['持续天数']} 天 · 涨停 {sel_cycle['涨停变化']:+d}", "#36d1dc"),
+        color_chip(f"题材最高 {sel_cycle['最高连板']} 板", "#ff7a45"),
+    ])
+    if np.isfinite(sel_cycle["资金净额(亿)"]):
+        chips.append(color_chip(f"概念资金 {sel_cycle['资金净额(亿)']:+.1f} 亿", "#16b979"))
+st.markdown("".join(chips), unsafe_allow_html=True)
 
 member_total = int(selected_row["member_count"] or 0)
 full = _load_full_members(trade_date, selected_board)
@@ -362,6 +379,22 @@ if member_total > 0 or not full.empty:
         caption += "全量成分暂不可用，当前仅列出当日涨停股"
     st.caption(caption)
 
+if not detail_all.empty:
+    detail_all["code"] = detail_all["code"].astype(str).str.zfill(6)
+    role_map = stock_roles(
+        trade_date, selected_board, day,
+        member_codes=set(detail_all["code"]), cycle=sel_cycle,
+    )
+    detail_all["角色"] = detail_all["code"].map(role_map).fillna("")
+    name_map = dict(zip(detail_all["code"], detail_all["name"].astype(str)))
+    key_roles = [
+        color_chip(f"{role} · {name_map.get(code, code)}", ROLE_COLORS.get(role, "#6c4bd8"))
+        for code, role in role_map.items()
+        if role in ("龙头", "中军", "补涨")
+    ]
+    if key_roles:
+        st.markdown("".join(key_roles), unsafe_allow_html=True)
+
 if detail_all.empty:
     st.caption("该概念当日无成分股数据（或成分缓存尚未拉取）。")
 else:
@@ -400,7 +433,7 @@ else:
         else:
             detail = detail.sort_values(["是否涨停", "涨跌幅(%)", "rank"],
                                         ascending=[False, False, True])
-        cols = ["代码", "名称", "涨跌幅(%)", "连板", "成交额(亿)", "封单(亿)",
+        cols = ["代码", "名称", "角色", "涨跌幅(%)", "连板", "成交额(亿)", "封单(亿)",
                 "换手率(%)", "涨停类型"]
         ranked = detail[[c for c in cols if c in detail.columns]].reset_index(drop=True)
         st.caption(f"共 {len(ranked)} 只 · 点选任意一行查看个股 K 线")
@@ -425,6 +458,11 @@ for rank, rec in enumerate(view.head(limit).itertuples(index=False), start=1):
     zt_cls = "concept-zt" if zt >= 5 else "concept-zt warm"
     top_cls = f" top{rank}" if rank <= 3 else ""
     active_cls = " active" if raw == selected_board else ""
+    phase = cycle.get(raw, {}).get("阶段", "")
+    phase_html = (
+        f'<span class="concept-phase" style="--phase:{cycle[raw]["阶段色"]}">{phase}</span>'
+        if phase and phase != "沉寂" else ""
+    )
     stats = (
         f'<span>细分题材 {_count_html(rec.sub_themes)}</span>'
         f'<span>成分股 {_count_html(rec.member_count)}</span>'
@@ -437,7 +475,7 @@ for rank, rec in enumerate(view.head(limit).itertuples(index=False), start=1):
         f'<div class="concept-rank">{rank}</div>'
         '<div class="concept-main">'
         f'<div class="concept-title"><b>{name}</b>'
-        f'<span class="{zt_cls}">{zt} 涨停</span></div>'
+        f'<span class="{zt_cls}">{zt} 涨停</span>{phase_html}</div>'
         f'<div class="concept-stats">{stats}</div>'
         "</div></a>"
     )

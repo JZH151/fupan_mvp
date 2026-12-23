@@ -22,7 +22,8 @@ INDEX_SYMBOLS = {
     "sz399006": "创业板指",
 }
 CORE_TABLES = ["zt_pool", "limit_up", "board_tier", "sector_heat",
-               "market_sentiment", "index_daily", "market_breadth", "stock_daily"]
+               "market_sentiment", "index_daily", "market_breadth", "stock_daily",
+               "lhb_daily", "fund_flow_daily", "concept_fund_flow_daily"]
 
 
 def fetch_index_daily(days: int = 500,

@@ -59,7 +59,7 @@ def compute_sentiment(trade_date: str) -> dict:
                 pd.to_numeric(row["count_from"], errors="coerce").fillna(0).sum(),
             )
 
-    # 昨日涨停今日仍涨停的比例，作为赚钱效应的可计算代理（全市场行情接入后替换为真实溢价）
+    # 昨日涨停股今日仍涨停比例（晋级/连板延续口径）
     continuity_rate = None
     prev = db.read_table("prev_zt_pool", trade_date)
     today = db.read_table("zt_pool", trade_date)
@@ -68,7 +68,12 @@ def compute_sentiment(trade_date: str) -> dict:
         today_codes = set(today["code"].astype(str))
         continuity_rate = _safe_rate(len(prev_codes & today_codes), len(prev_codes))
 
+    # 真实赚钱效应：昨日涨停股今日平均涨跌幅（溢价），来自东方财富昨日涨停池当日表现
     premium_rate = None
+    if not prev.empty and "pct" in prev.columns:
+        avg_pct = pd.to_numeric(prev["pct"], errors="coerce").dropna()
+        if not avg_pct.empty:
+            premium_rate = float(avg_pct.mean()) / 100.0
     breadth = db.read_table("market_breadth", trade_date)
     if not breadth.empty and "limit_down_count" in breadth.columns:
         dt_value = pd.to_numeric(breadth.iloc[0]["limit_down_count"], errors="coerce")
@@ -90,10 +95,11 @@ def compute_sentiment(trade_date: str) -> dict:
         pieces.append((min(1.0, promo_rate / 0.4), 20))
     else:
         missing.append("晋级率")
-    if continuity_rate is not None:
-        pieces.append((min(1.0, continuity_rate / 0.4), 20))
+    if premium_rate is not None:
+        # 昨涨停平均溢价 -5% 记 0 分，+5% 记满分
+        pieces.append((min(1.0, max(0.0, (premium_rate + 0.05) / 0.10)), 20))
     else:
-        missing.append("赚钱效应")
+        missing.append("赚钱效应（真实溢价）")
     if break_rate is not None:
         pieces.append((1.0 - min(1.0, break_rate), 15))
     else:
@@ -135,7 +141,7 @@ def compute_sentiment(trade_date: str) -> dict:
         "promotion_rate": round(promo_rate, 4) if promo_rate is not None else None,
         "continuity_rate": round(continuity_rate, 4) if continuity_rate is not None else None,
         "break_rate": round(break_rate, 4) if break_rate is not None else None,
-        "premium_rate": premium_rate,
+        "premium_rate": round(premium_rate, 4) if premium_rate is not None else None,
         "sentiment_score": score,
         "phase": phase,
         "note": "；".join(note_parts),

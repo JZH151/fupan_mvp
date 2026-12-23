@@ -45,10 +45,12 @@ if not s:
 
 score = float(s.get("sentiment_score") or 0)
 phase = str(s.get("phase") or "—")
+premium = s.get("premium_rate")
+premium_text = f"{float(premium) * 100:+.2f}%" if premium is not None and pd.notna(premium) else "—"
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("市场温度", f"{score:.0f} / 100")
 c2.metric("周期阶段", phase)
-c3.metric("涨停家数", int(s.get("zt_count") or 0))
+c3.metric("昨涨停溢价", premium_text)
 c4.metric("最高连板", int(s.get("max_lianban") or 0))
 st.progress(min(100, max(0, int(score))) / 100)
 st.markdown(
@@ -70,7 +72,8 @@ rows = [
     ("涨停家数", f"{int(s.get('zt_count') or 0)} 家", "≥100 家满分，权重 25"),
     ("连板高度", f"{int(s.get('max_lianban') or 0)} 板", "≥7 板满分，权重 20"),
     ("晋级率", f"{(float(s.get('promotion_rate') or 0) * 100):.1f}%", "首板→2板，≥40% 满分，权重 20"),
-    ("赚钱效应", f"{(float(s.get('continuity_rate') or 0) * 100):.1f}%", "昨涨停今仍涨停比例，≥40% 满分，权重 20"),
+    ("赚钱效应", premium_text, "昨涨停今日平均溢价，-5%~+5% 线性映射，权重 20"),
+    ("连板延续", f"{(float(s.get('continuity_rate') or 0) * 100):.1f}%", "昨涨停今仍涨停比例（观察指标，不计分）"),
     ("炸板率", f"{(float(s.get('break_rate') or 0) * 100):.1f}%", "越低越好，权重 15"),
 ]
 st.dataframe(
@@ -104,22 +107,24 @@ if not history.empty:
 
     st.markdown("### 历史阶段")
     tail = history.tail(20)[["trade_date", "sentiment_score", "phase", "zt_count",
-                             "max_lianban", "promotion_rate", "break_rate"]].copy()
+                             "max_lianban", "promotion_rate", "premium_rate", "break_rate"]].copy()
     tail = tail.rename(columns={
         "trade_date": "交易日", "sentiment_score": "温度分", "phase": "阶段",
         "zt_count": "涨停", "max_lianban": "最高板",
-        "promotion_rate": "晋级率", "break_rate": "炸板率",
+        "promotion_rate": "晋级率(%)", "premium_rate": "昨涨停溢价(%)", "break_rate": "炸板率(%)",
     })
-    for col in ("晋级率", "炸板率"):
-        tail[col] = (pd.to_numeric(tail[col], errors="coerce") * 100).round(1) if col in tail else tail[col]
+    for col in ("晋级率(%)", "昨涨停溢价(%)", "炸板率(%)"):
+        if col in tail:
+            tail[col] = (pd.to_numeric(tail[col], errors="coerce") * 100).round(2)
     st.dataframe(tail.sort_values("交易日", ascending=False), use_container_width=True, hide_index=True)
     download_csv(history, f"情绪温度历史_{trade_date}.csv", "导出情绪历史 CSV")
 
 with st.expander("计算方法说明"):
     st.caption(
         "温度分 = 涨停家数(25%) + 连板高度(20%) + 首板晋级率(20%) + "
-        "昨日涨停今日仍涨停比例(20%) + 炸板率反向(15%)，缺失项自动归一化，避免误判。"
+        "昨涨停今日平均溢价(20%) + 炸板率反向(15%)，缺失项自动归一化，避免误判。"
+        "真实溢价取东方财富「昨日涨停池」成分股当日平均涨跌幅，-5% 记 0 分、+5% 记满分；"
+        "「连板延续」即昨涨停今仍涨停比例作为辅助观察指标，不再计入温度分。"
         "阶段按分数与较上一交易日的升降划分：≥75 高潮，60~75 发酵/退潮，"
         "45~60 启动/退潮，30~45 退潮，<30 冰点。"
-        "接入全市场行情后会用真实溢价替换「昨涨停今仍涨停」代理指标。"
     )
