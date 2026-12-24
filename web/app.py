@@ -214,6 +214,9 @@ THEME_CSS = """
   .stock-app-chip:active, .stock-app-chip:hover {{ color: #fff !important;
                                                   border-color: #4aa3df !important;
                                                   background: #172a44; }}
+  .stock-app-tip {{ margin: -2px 0 10px; color: #9aa9bf; font-size: 11.5px;
+                    line-height: 1.55; }}
+  .stock-app-tip b {{ color: #ffb020; font-weight: 700; }}
   /* 手机端股票表格：名称列是主文档真实锚点，滚动区域内固定表头并放大点击区域 */
   .stock-table-wrap {{ overflow: auto; -webkit-overflow-scrolling: touch; }}
   .stock-table-wrap thead th {{ position: sticky; top: 0; z-index: 1; }}
@@ -311,6 +314,7 @@ THEME_CSS = """
     .stock-app-bar {{ gap: 6px; padding-bottom: 6px; }}
     .stock-app-bar-label {{ font-size: 11px; }}
     .stock-app-chip {{ min-height: 38px; padding: 7px 13px; font-size: 13px; }}
+    .stock-app-tip {{ font-size: 11px; margin-bottom: 8px; }}
     table.grid-table.stock-table {{ width: max-content; font-size: 11.5px; }}
     table.grid-table.stock-table th, table.grid-table.stock-table td {{ padding: 6px 6px; }}
     table.grid-table.stock-table td.name-col .stock-link {{ padding: 8px 11px; font-size: 13.5px; }}

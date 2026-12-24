@@ -384,6 +384,10 @@ def stock_app_links(
 
     表格 LinkColumn 的可点区域只覆盖文字本身，手指稍偏就会选中单元格而不是唤起 App；
     胶囊有独立的大点击区域、横向排列，可单手连续点开多只个股。
+
+    Android 胶囊条下方附一行排查提示：狐猴浏览器默认不允许网页打开外部应用，需到
+    「设置 → 更多设置 → 打开外部应用」勾选「允许网站打开外部应用」，否则点击只会
+    按 S.browser_fallback_url 回落东财网页行情（手机 UA 下再跳 wap 手机站）。
     """
     platform = _client_platform()
     if platform not in ("ios", "android"):
@@ -418,10 +422,18 @@ def stock_app_links(
         )
     if not chips:
         return
+    tip = ""
+    if platform == "android":
+        tip = (
+            '<div class="stock-app-tip">点股票只跳到东财网页？狐猴浏览器请先到 '
+            "<b>设置 → 更多设置 → 打开外部应用</b> 勾选「允许网站打开外部应用」后重试；"
+            "若系统弹出「用其他应用打开」，选择「东方财富」。</div>"
+        )
     st.markdown(
         '<div class="stock-app-bar"><span class="stock-app-bar-label">⚡ 直跳东财 APP</span>'
         + "".join(chips)
-        + "</div>",
+        + "</div>"
+        + tip,
         unsafe_allow_html=True,
     )
 
