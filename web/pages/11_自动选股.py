@@ -25,8 +25,11 @@ from web.components.ui import (
 
 apply_theme("home")
 st.title("自动选股")
-st.markdown(f'<a class="stock-link" href="{site_path("涨停回调")}">低吸视角：涨停回调选股 →</a>',
-            unsafe_allow_html=True)
+st.markdown(
+    f'<a class="stock-link" href="{site_path("盘中选股")}">盘中视角：盘中选股（实时盘口） →</a>　'
+    f'<a class="stock-link" href="{site_path("涨停回调")}">低吸视角：涨停回调选股 →</a>',
+    unsafe_allow_html=True,
+)
 trade_date = render_sidebar()
 if not trade_date:
     st.stop()
