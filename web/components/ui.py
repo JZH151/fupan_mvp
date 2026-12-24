@@ -188,10 +188,11 @@ def _app_href(code: object, platform: str) -> str:
 def _tap_url(code: object, platform: str) -> str:
     """点击个股的跳转目标：手机端直跳东财 App 个股行情，其余打开站内个股详情。
 
-    返回原始 Scheme（Android 为 dfcft://），表格 LinkColumn 的 window.open 由同源
-    iframe 钩子截获并改写为 intent:// 唤起，避免手机浏览器新开空白标签。
+    Android 直接返回完整的 intent:// 链接（含包名与浏览器回退地址），即使同源 iframe
+    钩子未生效、LinkColumn 走原生 window.open，也不会把当前或新标签页导航到空白
+    dfcft:// 页面；钩子生效时负责把点击收敛为当前页隐藏锚点，避免新开标签。
     """
-    return _app_scheme(code, platform) or detail_url(code)
+    return _app_href(code, platform) or detail_url(code)
 
 
 def eastmoney_app_url(code: object) -> str:
@@ -235,23 +236,19 @@ def stock_pick_hint() -> str:
 
 # Streamlit 的 LinkColumn 点击走 window.open(url, "_blank")：手机浏览器会新开空白标签，
 # 首次能唤起东财 App，返回后再次点击容易因弹窗/外链限制失效。这里在同源 iframe 里
-# 改写父页面 window.open，把东财自定义 Scheme 改为：
-#   Android：父页面 <a> 点击 intent://… 顶层链接。Chromium 内核（狐猴、Chrome 等）直接
-#            导航 dfcft:// 会把当前标签页停在空白/报错页，子框架 iframe 触发又会被内核
-#            拦截；intent:// 由浏览器拦截后交给系统唤起东财 App，当前页面保持不动。
-#            显式指定东财包名，并附带 S.browser_fallback_url：浏览器未拦截/无法启动时
-#            回退到东财网页行情，避免出现空白/报错页。
-#   iOS/其它：原生 <a target="_self"> 同页跳转（不新建标签）。
+# 改写父页面 window.open，把东财深链收敛为当前页隐藏 <a target="_self"> 点击：
+#   Android：表格名称列本身已是 intent://…;package=…;S.browser_fallback_url=…;end，
+#            钩子原样点击（不依赖 UA 判断或二次改写）；若收到旧格式 dfcft:// 也无条件
+#            转成带包名与回退地址的 intent://。Chromium 内核（狐猴、Chrome 等）拦截
+#            intent:// 后交给系统唤起东财 App；无法启动时回退东财网页行情，不会出现
+#            空白/报错页。
+#   iOS/其它：eastmoney:// 原生 <a target="_self"> 同页跳转（去掉 #名称 显示片段）。
 EASTMONEY_OPEN_HOOK_HTML = """<script>
 (function () {
   try {
     var p = window.parent;
     if (!p || p === window) return;
-    var isAndroid = __ANDROID__;
     var appPackage = "__APP_PACKAGE__";
-    function isAppUrl(url) {
-      return /^(dfcft|eastmoney):/i.test(url);
-    }
     function fallbackFor(url) {
       var codeMatch = /[?&]code=(\\d{5,6})/.exec(url);
       if (!codeMatch) return "";
@@ -263,6 +260,7 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
       return "https://quote.eastmoney.com/" + path + code + ".html";
     }
     function toIntent(url) {
+      if (/^intent:/i.test(url)) return url;
       var idx = url.indexOf("://");
       if (idx <= 0) return url;
       var scheme = url.slice(0, idx).toLowerCase();
@@ -294,10 +292,20 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
     var orig = p.open;
     p.open = function (url, target, features) {
       if (typeof url === "string") {
-        // LinkColumn 链接以 #股票名称 结尾，转 intent:// 前先去掉片段
-        var clean = url.trim().split("#")[0];
-        if (isAppUrl(clean)) {
-          clickLink(isAndroid ? toIntent(clean) : clean);
+        var raw = url.trim();
+        // Android 表格名称已是完整的 intent:// 链接，保留 #Intent;…;end 直接点击
+        if (/^intent:\\/\\//i.test(raw)) {
+          clickLink(raw);
+          return null;
+        }
+        // LinkColumn 链接以 #股票名称 结尾，显示名称不属于跳转地址
+        var clean = raw.split("#")[0];
+        if (/^dfcft:/i.test(clean)) {
+          clickLink(toIntent(clean));
+          return null;
+        }
+        if (/^eastmoney:/i.test(clean)) {
+          clickLink(clean);
           return null;
         }
       }
@@ -308,16 +316,9 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
 </script>"""
 
 
-def eastmoney_open_hook_html(platform: str | None = None) -> str:
-    """按客户端平台生成深链钩子脚本：Android 走 intent://，其余走原生锚点。"""
-    if platform is None:
-        platform = _client_platform()
-    flag = "true" if platform == "android" else "false"
-    return (
-        EASTMONEY_OPEN_HOOK_HTML.replace("__ANDROID__", flag).replace(
-            "__APP_PACKAGE__", EASTMONEY_ANDROID_PACKAGE
-        )
-    )
+def eastmoney_open_hook_html() -> str:
+    """生成同源 iframe 深链钩子脚本：Android 点击 intent://，iOS 点击 eastmoney://。"""
+    return EASTMONEY_OPEN_HOOK_HTML.replace("__APP_PACKAGE__", EASTMONEY_ANDROID_PACKAGE)
 
 
 def stock_app_links(
@@ -369,20 +370,35 @@ def stock_app_links(
     )
 
 
+def _cell_link(code: object, name: object, platform: str) -> str:
+    """表格名称列的链接值：URL 内携带展示名称，由 stock_link_column 按正则还原。
+
+    Android 的 intent:// 链接本身以 ``;end`` 结束，不能再追加 ``#名称``（会破坏 Intent
+    语法），改用 Intent 字符串 extra ``S.fupan_display`` 携带展示名称（Chromium 解析后
+    作为普通 extra 传给东财 App，App 会忽略未识别字段）；iOS 与站内链接仍用 ``#名称``。
+    """
+    url = _tap_url(code, platform)
+    label = str(name)
+    if url.startswith("intent://") and url.endswith(";end"):
+        safe = label.replace(";", " ").replace("#", " ").strip() or "个股"
+        return f"{url[:-4]};S.fupan_display={safe};end"
+    return f"{url}#{label}"
+
+
 def stock_name_links(
     df: pd.DataFrame, *, code_col: str = "代码", name_col: str = "名称"
 ) -> pd.DataFrame:
     """展示副本：把名称列换成可点击链接值，由 stock_link_column 还原显示股票名称。
 
-    手机端链接为东财 App 深链（Android 原始 dfcft:// 由同源 iframe 钩子改写为 intent://），
-    点击直接跳转东方财富 App 个股行情；电脑端与微信等内置浏览器链接为站内个股详情页
-    （含 K 线与东财入口）。
+    Android 链接值直接是完整 intent:// 链接（包名 + 浏览器回退地址），不依赖同源 iframe
+    钩子改写就能唤起东财 App；iOS 为 eastmoney:// 深链；电脑端与微信等内置浏览器链接为
+    站内个股详情页（含 K 线与东财入口）。
     """
     out = df.copy()
     if code_col in out.columns and name_col in out.columns:
         platform = _client_platform()
         out[name_col] = [
-            f"{_tap_url(code, platform)}#{str(name)}"
+            _cell_link(code, name, platform)
             for code, name in zip(out[code_col], out[name_col])
         ]
     return out
@@ -450,9 +466,17 @@ def eastmoney_batch_watchlist(
 
 
 def stock_link_column(label: str = "名称"):
-    """dataframe 名称链接列配置：URL 以 #股票名称 结尾，显示时取出名称文本。"""
+    """dataframe 名称链接列配置：从链接值中还原股票名称作为展示文本。
+
+    Android 的 intent:// 值用 Intent extra ``S.fupan_display`` 携带名称，iOS 与站内链接
+    以 ``#股票名称`` 结尾；按当前客户端平台选择对应的展示正则。
+    """
     import streamlit as st
 
+    if _client_platform() == "android":
+        return st.column_config.LinkColumn(
+            label, display_text=r"S\.fupan_display=([^;]*);end"
+        )
     return st.column_config.LinkColumn(label, display_text=r"#(.*)$")
 
 
