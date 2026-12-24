@@ -149,17 +149,30 @@ def _app_scheme(code: object, platform: str) -> str:
     return f"dfcft://stock?market={market}&code={code_text}"
 
 
-def _android_intent_url(scheme_url: str) -> str:
+EASTMONEY_ANDROID_PACKAGE = "com.eastmoney.android.berlin"
+
+
+def _android_intent_url(scheme_url: str, fallback_url: str = "") -> str:
     """把 Android 自定义 Scheme 深链转成 Chromium 内核识别的 intent:// 链接。
 
     狐猴、Chrome 等 Chromium 内核浏览器直接顶层导航 dfcft:// 会把当前标签页停在
     空白/报错页，子框架（iframe）导航又会被内核拦截；intent:// 由浏览器拦截后交给
-    系统唤起东财 App，当前页面保持不动，可连续点击多只个股。
+    系统唤起东财 App，当前页面保持不动。
+
+    显式指定东财 App 包名，避免系统解析歧义；并附带 S.browser_fallback_url：当
+    外部应用无法启动、被浏览器拦截或重复唤起失败时，当前标签页改为回退到东财
+    网页行情，而不是停留在空白/报错页。
     """
     prefix, sep, rest = scheme_url.partition("://")
     if not sep or prefix.lower() not in ("dfcft", "eastmoney"):
         return scheme_url
-    return f"intent://{rest}#Intent;scheme={prefix.lower()};end"
+    scheme = prefix.lower()
+    tail = [f"scheme={scheme}"]
+    if scheme == "dfcft":
+        tail.append(f"package={EASTMONEY_ANDROID_PACKAGE}")
+    if fallback_url:
+        tail.append(f"S.browser_fallback_url={quote(fallback_url, safe='')}")
+    return f"intent://{rest}#Intent;{';'.join(tail)};end"
 
 
 def _app_href(code: object, platform: str) -> str:
@@ -167,7 +180,9 @@ def _app_href(code: object, platform: str) -> str:
     scheme = _app_scheme(code, platform)
     if not scheme:
         return ""
-    return _android_intent_url(scheme) if platform == "android" else scheme
+    if platform == "android":
+        return _android_intent_url(scheme, eastmoney_quote_url(code))
+    return scheme
 
 
 def _tap_url(code: object, platform: str) -> str:
@@ -211,7 +226,10 @@ def eastmoney_link_html(code: object) -> str:
 def stock_pick_hint() -> str:
     """表格下方操作提示：手机端点击股票名称/胶囊直跳东财 App，电脑端打开站内详情。"""
     if _client_platform():
-        return "点上方股票胶囊或表格名称直跳东方财富 APP；点左侧复选框在本页展开 K 线"
+        return (
+            "点上方股票胶囊或表格名称直跳东方财富 APP（未能唤起时回退东财网页行情）；"
+            "点左侧复选框在本页展开 K 线"
+        )
     return "点股票名称打开个股详情；点左侧复选框在本页展开 K 线"
 
 
@@ -220,8 +238,9 @@ def stock_pick_hint() -> str:
 # 改写父页面 window.open，把东财自定义 Scheme 改为：
 #   Android：父页面 <a> 点击 intent://… 顶层链接。Chromium 内核（狐猴、Chrome 等）直接
 #            导航 dfcft:// 会把当前标签页停在空白/报错页，子框架 iframe 触发又会被内核
-#            拦截；intent:// 由浏览器拦截后交给系统唤起东财 App，当前页面保持不动，
-#            可反复点击。
+#            拦截；intent:// 由浏览器拦截后交给系统唤起东财 App，当前页面保持不动。
+#            显式指定东财包名，并附带 S.browser_fallback_url：浏览器未拦截/无法启动时
+#            回退到东财网页行情，避免出现空白/报错页。
 #   iOS/其它：原生 <a target="_self"> 同页跳转（不新建标签）。
 EASTMONEY_OPEN_HOOK_HTML = """<script>
 (function () {
@@ -229,14 +248,30 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
     var p = window.parent;
     if (!p || p === window) return;
     var isAndroid = __ANDROID__;
+    var appPackage = "__APP_PACKAGE__";
     function isAppUrl(url) {
       return /^(dfcft|eastmoney):/i.test(url);
+    }
+    function fallbackFor(url) {
+      var codeMatch = /[?&]code=(\\d{5,6})/.exec(url);
+      if (!codeMatch) return "";
+      var code = ("000000" + codeMatch[1]).slice(-6);
+      var marketMatch = /[?&]market=([01])/.exec(url);
+      var prefix =
+        code.indexOf("92") === 0 ? "bj" : (marketMatch && marketMatch[1] === "1" ? "sh" : "sz");
+      var path = prefix === "bj" ? "bj/" : prefix;
+      return "https://quote.eastmoney.com/" + path + code + ".html";
     }
     function toIntent(url) {
       var idx = url.indexOf("://");
       if (idx <= 0) return url;
       var scheme = url.slice(0, idx).toLowerCase();
-      return "intent://" + url.slice(idx + 3) + "#Intent;scheme=" + scheme + ";end";
+      var rest = url.slice(idx + 3);
+      var tail = ["scheme=" + scheme];
+      if (scheme === "dfcft") tail.push("package=" + appPackage);
+      var fallback = fallbackFor(url);
+      if (fallback) tail.push("S.browser_fallback_url=" + encodeURIComponent(fallback));
+      return "intent://" + rest + "#Intent;" + tail.join(";") + ";end";
     }
     function clickLink(url) {
       try {
@@ -245,7 +280,8 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
         a.href = url;
         a.target = "_self";
         a.rel = "noopener";
-        a.style.display = "none";
+        a.style.cssText =
+          "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;";
         (doc.body || doc.documentElement).appendChild(a);
         a.click();
         p.setTimeout(function () {
@@ -277,7 +313,11 @@ def eastmoney_open_hook_html(platform: str | None = None) -> str:
     if platform is None:
         platform = _client_platform()
     flag = "true" if platform == "android" else "false"
-    return EASTMONEY_OPEN_HOOK_HTML.replace("__ANDROID__", flag)
+    return (
+        EASTMONEY_OPEN_HOOK_HTML.replace("__ANDROID__", flag).replace(
+            "__APP_PACKAGE__", EASTMONEY_ANDROID_PACKAGE
+        )
+    )
 
 
 def stock_app_links(
