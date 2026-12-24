@@ -158,14 +158,28 @@ def eastmoney_quote_url(code: object) -> str:
     return _eastmoney_web_url(prefix, code_text)
 
 
+def _market_code(code: object) -> tuple[str, str]:
+    """返回东财 App 深链使用的 (市场前缀 SH/SZ/BJ, 六位代码)，如 ("SZ", "002010")。"""
+    prefix, _, code_text = _eastmoney_parts(code)
+    return {"sh": "SH", "sz": "SZ", "bj": "BJ"}.get(prefix, "SZ"), code_text
+
+
 def _app_scheme(code: object, platform: str) -> str:
-    """东方财富 App 个股深链；非移动端或内置浏览器返回空串。"""
+    """东方财富 App 个股深链；非移动端或内置浏览器返回空串。
+
+    参数对齐东财手机站官方唤端脚本（emwapas.min.js 的 getQuoteAppLink 与
+    h52n/nlink.html 的 linkEmUrl）：
+      iOS 官方：eastmoney://page/stockpage?code=SZ002010（code 带市场前缀，无 market）；
+      Android 官方在 App 内用 dfcft://stock?stockcode=SZ002010&isSingleStock=true，
+      外部浏览器唤起时中转页会把前缀换成 dfcf18://（外部可解析的 Scheme），这里直接
+      产出 dfcf18:// 交给 _android_intent_url 指定包名。
+    """
     if platform not in ("ios", "android"):
         return ""
-    _, market, code_text = _eastmoney_parts(code)
+    market, code_text = _market_code(code)
     if platform == "ios":
-        return f"eastmoney://page/stockpage?code={code_text}&market={market}"
-    return f"dfcft://stock?market={market}&code={code_text}"
+        return f"eastmoney://page/stockpage?code={market}{code_text}"
+    return f"dfcf18://stock?stockcode={market}{code_text}&isSingleStock=true"
 
 
 EASTMONEY_ANDROID_PACKAGE = "com.eastmoney.android.berlin"
@@ -174,7 +188,7 @@ EASTMONEY_ANDROID_PACKAGE = "com.eastmoney.android.berlin"
 def _android_intent_url(scheme_url: str, fallback_url: str = "") -> str:
     """把 Android 自定义 Scheme 深链转成 Chromium 内核识别的 intent:// 链接。
 
-    狐猴、Chrome 等 Chromium 内核浏览器直接顶层导航 dfcft:// 会把当前标签页停在
+    狐猴、Chrome 等 Chromium 内核浏览器直接顶层导航 dfcf18:// 会把当前标签页停在
     空白/报错页，子框架（iframe）导航又会被内核拦截；intent:// 由浏览器拦截后交给
     系统唤起东财 App，当前页面保持不动。
 
@@ -183,11 +197,11 @@ def _android_intent_url(scheme_url: str, fallback_url: str = "") -> str:
     网页行情，而不是停留在空白/报错页。
     """
     prefix, sep, rest = scheme_url.partition("://")
-    if not sep or prefix.lower() not in ("dfcft", "eastmoney"):
+    if not sep or prefix.lower() not in ("dfcft", "dfcf18", "eastmoney"):
         return scheme_url
     scheme = prefix.lower()
     tail = [f"scheme={scheme}"]
-    if scheme == "dfcft":
+    if scheme in ("dfcft", "dfcf18"):
         tail.append(f"package={EASTMONEY_ANDROID_PACKAGE}")
     if fallback_url:
         tail.append(f"S.browser_fallback_url={quote(fallback_url, safe='')}")
