@@ -19,7 +19,8 @@ from data_pipeline.news import (
 from web.app import apply_theme, bar_column, color_chip
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, news_detail_url, stock_link_column, stock_name_links, stock_pick_hint,
+    download_csv, news_detail_url, stock_app_links, stock_link_column, stock_name_links,
+    stock_pick_hint,
 )
 
 apply_theme("news")
@@ -122,6 +123,7 @@ else:
                     "利好关键词", "题材", "利好标题", "时间", "来源"]]
     st.caption(stock_pick_hint())
     download_csv(show, "消息面利好个股.csv", "导出利好个股 CSV")
+    stock_app_links(show)
     picked = st.dataframe(
         stock_name_links(show),
         use_container_width=True,

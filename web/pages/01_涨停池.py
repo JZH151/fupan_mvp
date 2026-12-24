@@ -18,8 +18,8 @@ from data_pipeline import db
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    PLOTLY_CONFIG, download_csv, eastmoney_batch_watchlist, stock_link_column,
-    stock_name_links, stock_pick_hint,
+    PLOTLY_CONFIG, download_csv, eastmoney_batch_watchlist, stock_app_links,
+    stock_link_column, stock_name_links, stock_pick_hint,
 )
 
 apply_theme("home")
@@ -83,6 +83,7 @@ sorted_view = table[[c for c in cols if c in table.columns]].sort_values("封单
 st.caption(stock_pick_hint())
 download_csv(sorted_view, f"涨停池_{trade_date}.csv", "导出涨停池 CSV")
 eastmoney_batch_watchlist(sorted_view, filename=f"涨停池_{trade_date}.txt")
+stock_app_links(sorted_view)
 selected = st.dataframe(
     stock_name_links(sorted_view),
     use_container_width=True,

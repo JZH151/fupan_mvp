@@ -25,7 +25,7 @@ from web.app import apply_theme, color_chip, render_sidebar
 from web.components.heat_map import render_heat_map
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    PLOTLY_CONFIG, download_csv, rotation_matrix, stock_link_column,
+    PLOTLY_CONFIG, download_csv, rotation_matrix, stock_app_links, stock_link_column,
     stock_name_links, stock_pick_hint,
 )
 
@@ -441,6 +441,7 @@ else:
         ranked = detail[[c for c in cols if c in detail.columns]].reset_index(drop=True)
         st.caption(f"共 {len(ranked)} 只 · {stock_pick_hint()}")
         download_csv(ranked, f"成分股_{_clean(selected_board)}_{trade_date}.csv", "导出成分股 CSV")
+        stock_app_links(ranked)
         picked = st.dataframe(
             stock_name_links(ranked), use_container_width=True, hide_index=False,
             on_select="rerun", selection_mode="single-row",

@@ -23,7 +23,7 @@ import streamlit as st
 
 from data_pipeline import db
 from data_pipeline.fetch_daily import initialize, refresh_latest
-from web.components.ui import PLOTLY_CONFIG
+from web.components.ui import EASTMONEY_OPEN_HOOK_HTML, PLOTLY_CONFIG
 
 THEME_CSS = """
 <style>
@@ -200,6 +200,20 @@ THEME_CSS = """
   .ext-links a:hover {{ color: #fff !important; border-color: #4aa3df !important; }}
   .ext-links a.ext-fallback {{ color: #9fb0c8 !important; background: #101a2a;
                                border-color: #2b3547 !important; font-size: 12px; }}
+  /* 手机端表格上方直跳东财 App 的股票胶囊条 */
+  .stock-app-bar {{ display: flex; flex-wrap: nowrap; align-items: center; gap: 8px;
+                    overflow-x: auto; padding: 2px 0 8px; -webkit-overflow-scrolling: touch; }}
+  .stock-app-bar::-webkit-scrollbar {{ height: 4px; }}
+  .stock-app-bar-label {{ flex: none; color: #ffb020; font-size: 12px; font-weight: 700;
+                          white-space: nowrap; }}
+  .stock-app-chip {{ flex: none; display: inline-flex; align-items: center; min-height: 38px;
+                     padding: 7px 15px; border-radius: 999px; background: #122033;
+                     border: 1px solid #2b5172 !important; color: #8fd0ff !important;
+                     font-size: 13.5px; font-weight: 700; white-space: nowrap;
+                     text-decoration: none !important; }}
+  .stock-app-chip:active, .stock-app-chip:hover {{ color: #fff !important;
+                                                  border-color: #4aa3df !important;
+                                                  background: #172a44; }}
   .cell-name {{ font-weight: 700; color: #eef2f9; font-size: 12.5px; line-height: 1.3; }}
   .cell-meta {{ font-size: 10.5px; color: #8b9ab3; margin-top: 2px; }}
   .cell-code {{ font-size: 10px; color: #6b7a92; }}
@@ -281,6 +295,9 @@ THEME_CSS = """
     .reason-col {{ min-width: 96px; font-size: 10.5px; }}
     .bar-value {{ min-width: 62px; font-size: 11.5px; }}
     .bar-label {{ font-size: 12px; }}
+    .stock-app-bar {{ gap: 6px; padding-bottom: 6px; }}
+    .stock-app-bar-label {{ font-size: 11px; }}
+    .stock-app-chip {{ min-height: 38px; padding: 7px 13px; font-size: 13px; }}
     .rank-card {{ padding: 10px 11px; gap: 8px; margin-bottom: 6px; }}
     .rank-num {{ min-width: 22px; font-size: 18px; }}
     .rank-title {{ font-size: 13px; }}
@@ -379,6 +396,8 @@ def apply_theme(current: str = "") -> None:
         for key, icon, label, href in NAV_ITEMS
     )
     st.markdown(f'<div class="bottom-nav">{links}</div>', unsafe_allow_html=True)
+    # 同源 iframe 改写父页面 window.open：表格名称列的东财深链改为同页 <a target="_self"> 点击
+    st.iframe(EASTMONEY_OPEN_HOOK_HTML, height=1)
 
 
 def bar_column(label: str, color: str = "#ff4d4f", y_max: float | None = None):

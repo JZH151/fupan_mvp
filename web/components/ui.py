@@ -185,10 +185,95 @@ def eastmoney_link_html(code: object) -> str:
 
 
 def stock_pick_hint() -> str:
-    """表格下方操作提示：手机端点击股票名称直跳东财 App，电脑端打开站内详情。"""
+    """表格下方操作提示：手机端点击股票名称/胶囊直跳东财 App，电脑端打开站内详情。"""
     if _client_platform():
-        return "点股票名称直接跳转东方财富 APP 个股行情；点左侧复选框在本页展开 K 线"
+        return "点上方股票胶囊或表格名称直跳东方财富 APP；点左侧复选框在本页展开 K 线"
     return "点股票名称打开个股详情；点左侧复选框在本页展开 K 线"
+
+
+# Streamlit 的 LinkColumn 点击走 window.open(url, "_blank")：手机浏览器会新开空白标签，
+# 首次能唤起东财 App，返回后再次点击容易因弹窗/外链限制失效。这里在同源 iframe 里
+# 改写父页面 window.open，把东财自定义 Scheme 改为原生 <a target="_self"> 同页跳转，
+# 保持在用户点击手势内且不新建标签，重复点击也能稳定唤起。
+EASTMONEY_OPEN_HOOK_HTML = """<script>
+(function () {
+  try {
+    var p = window.parent;
+    if (!p || p === window || p.__fupanEmOpenHook) return;
+    p.__fupanEmOpenHook = true;
+    var orig = p.open;
+    p.open = function (url, target, features) {
+      if (typeof url === "string" && /^(dfcft|eastmoney):/i.test(url.trim())) {
+        url = url.trim().split("#")[0];
+        try {
+          var doc = p.document;
+          var a = doc.createElement("a");
+          a.href = url;
+          a.target = "_self";
+          a.rel = "noopener";
+          a.style.display = "none";
+          (doc.body || doc.documentElement).appendChild(a);
+          a.click();
+          setTimeout(function () {
+            if (a.parentNode) a.parentNode.removeChild(a);
+          }, 120);
+        } catch (e) {}
+        return null;
+      }
+      return orig.apply(p, arguments);
+    };
+  } catch (e) {}
+})();
+</script>"""
+
+
+def stock_app_links(
+    df: pd.DataFrame, *, code_col: str = "代码", name_col: str = "名称"
+) -> None:
+    """手机端表格上方的大号个股胶囊：原生 <a target="_self"> 直跳东财 App。
+
+    表格 LinkColumn 的可点区域只覆盖文字本身，手指稍偏就会选中单元格而不是唤起 App；
+    胶囊有独立的大点击区域、横向排列，可单手连续点开多只个股。
+    """
+    platform = _client_platform()
+    if platform not in ("ios", "android"):
+        return
+    if df is None or df.empty or code_col not in df.columns or name_col not in df.columns:
+        return
+    import streamlit as st
+
+    chips: list[str] = []
+    seen: set[str] = set()
+    for code, name in zip(df[code_col], df[name_col]):
+        if code is None:
+            continue
+        raw_code = str(code).strip()
+        if not raw_code or raw_code.lower() in ("nan", "none"):
+            continue
+        code_text = _code6(code)
+        if (
+            not (len(code_text) == 6 and code_text.isdigit())
+            or code_text == "000000"
+            or code_text in seen
+        ):
+            continue
+        seen.add(code_text)
+        scheme = _app_scheme(code_text, platform)
+        if not scheme:
+            continue
+        label = str(name)
+        chips.append(
+            f'<a class="stock-app-chip" href="{_esc(scheme)}" target="_self" '
+            f'rel="noopener" title="{_esc(label)} {_esc(code_text)}">{_esc(label)}</a>'
+        )
+    if not chips:
+        return
+    st.markdown(
+        '<div class="stock-app-bar"><span class="stock-app-bar-label">⚡ 直跳东财 APP</span>'
+        + "".join(chips)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def stock_name_links(

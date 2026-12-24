@@ -19,8 +19,8 @@ from data_pipeline.selector import sentiment_gate
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, eastmoney_batch_watchlist, stock_link_column, stock_name_links,
-    stock_pick_hint,
+    download_csv, eastmoney_batch_watchlist, stock_app_links, stock_link_column,
+    stock_name_links, stock_pick_hint,
 )
 
 apply_theme("picker")
@@ -120,6 +120,7 @@ table = table[cols]
 download_csv(table, f"涨停回调_{trade_date}.csv", "导出候选池 CSV")
 eastmoney_batch_watchlist(table, filename=f"涨停回调_{trade_date}.txt")
 st.caption(stock_pick_hint())
+stock_app_links(table)
 selected = st.dataframe(
     stock_name_links(table),
     use_container_width=True,
