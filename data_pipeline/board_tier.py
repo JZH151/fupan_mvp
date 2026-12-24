@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from data_pipeline import db
-from data_pipeline.limit_up import load_limit_up
+from data_pipeline.limit_up import load_limit_up, safe_float, safe_int
 from data_pipeline.sector_heat import load_sector_heat
 
 
@@ -21,7 +21,7 @@ def _load_zt_map(trade_date: str) -> tuple[list[str], dict[str, dict[str, int]]]
     if not df.empty:
         for row in df.itertuples(index=False):
             d = str(row.trade_date)
-            zt_map.setdefault(d, {})[str(row.code).zfill(6)] = int(getattr(row, "lianban", 1) or 1)
+            zt_map.setdefault(d, {})[str(row.code).zfill(6)] = max(1, safe_int(getattr(row, "lianban", 1), 1))
     return dates, zt_map
 
 
@@ -99,9 +99,9 @@ def compute_board_tier(trade_date: str) -> pd.DataFrame:
                 "lianban": int(lianban),
                 "limit_type": str(getattr(rec, "limit_type", "换手板") or "换手板"),
                 "main_theme": theme,
-                "seal_amount_ratio": float(getattr(rec, "seal_ratio", np.nan)),
+                "seal_amount_ratio": safe_float(getattr(rec, "seal_ratio", np.nan)),
                 "concept_tags": ",".join(tags),
-                "pct": float(getattr(rec, "pct", np.nan)),
+                "pct": safe_float(getattr(rec, "pct", np.nan)),
                 "is_fanbao": int(fanbao),
             }
         )
@@ -129,14 +129,15 @@ def compute_board_tier(trade_date: str) -> pd.DataFrame:
             code = str(rec.code).zfill(6)
             if code in today_codes:
                 continue
+            prev_pct = safe_float(getattr(rec, "pct", np.nan))
             events.append(
                 {
                     "trade_date": trade_date,
                     "code": code,
                     "name": str(getattr(rec, "name", "") or ""),
                     "event": "断板",
-                    "detail": f"昨日涨停，今日 {float(getattr(rec, 'pct', np.nan)):.2f}%"
-                    if np.isfinite(float(getattr(rec, "pct", np.nan)))
+                    "detail": f"昨日涨停，今日 {prev_pct:.2f}%"
+                    if np.isfinite(prev_pct)
                     else "昨日涨停，今日未涨停",
                 }
             )

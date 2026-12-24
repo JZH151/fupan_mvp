@@ -9,6 +9,32 @@ from data_pipeline import db
 BAD_NAME_KEYS = ("ST", "st", "退", "PT", "pt")
 
 
+def safe_float(value: object, default: float = np.nan) -> float:
+    """行情/数据库字段安全转浮点：None、空串、"—"、NaN、inf 统一返回 default。
+
+    行情兜底源（腾讯快照）会把缺失的开高低写成 NULL，整列读出后是 object 类型的
+    None，直接 float() 会抛 TypeError/ValueError。
+    """
+    if value is None:
+        return default
+    try:
+        if pd.isna(value):
+            return default
+    except (TypeError, ValueError):
+        pass
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return num if np.isfinite(num) else default
+
+
+def safe_int(value: object, default: int = 0) -> int:
+    """安全转整数；缺失或非数值时返回 default。"""
+    num = safe_float(value, np.nan)
+    return int(num) if np.isfinite(num) else default
+
+
 def _limit_price(prev_close: float, code: str) -> float:
     if not np.isfinite(prev_close) or prev_close <= 0:
         return np.nan
@@ -81,34 +107,34 @@ def compute_limit_up(trade_date: str) -> pd.DataFrame:
             continue
 
         q = quote_idx.loc[code] if not quote_idx.empty and code in quote_idx.index else None
-        pct = float(getattr(rec, "pct", np.nan))
-        price = float(getattr(rec, "price", np.nan))
-        amount = float(getattr(rec, "amount", np.nan))
-        turnover = float(getattr(rec, "turnover", np.nan))
-        seal_amount = float(getattr(rec, "seal_amount", 0) or 0)
+        pct = safe_float(getattr(rec, "pct", np.nan))
+        price = safe_float(getattr(rec, "price", np.nan))
+        amount = safe_float(getattr(rec, "amount", np.nan))
+        turnover = safe_float(getattr(rec, "turnover", np.nan))
+        seal_amount = safe_float(getattr(rec, "seal_amount", 0), 0.0)
         first_seal = str(getattr(rec, "first_seal_time", "") or "")
         last_seal = str(getattr(rec, "last_seal_time", "") or "")
-        break_count = int(getattr(rec, "break_count", 0) or 0)
+        break_count = safe_int(getattr(rec, "break_count", 0), 0)
         if break_count == 0 and code in zb_counts:
-            break_count = int(zb_counts[code] or 0)
+            break_count = safe_int(zb_counts[code], 0)
         if q is not None:
             if not np.isfinite(pct):
-                pct = float(q.get("pct", np.nan))
+                pct = safe_float(q.get("pct"))
             if not np.isfinite(price):
-                price = float(q.get("close", np.nan))
+                price = safe_float(q.get("close"))
             if not np.isfinite(amount):
-                amount = float(q.get("amount", np.nan))
+                amount = safe_float(q.get("amount"))
             if not np.isfinite(turnover):
-                turnover = float(q.get("turnover", np.nan))
-            prev_close = float(q.get("prev_close", np.nan))
+                turnover = safe_float(q.get("turnover"))
+            prev_close = safe_float(q.get("prev_close"))
             limit_price = _limit_price(prev_close, code)
         else:
             limit_price = np.nan
 
-        open_p = float(q.get("open", np.nan)) if q is not None else np.nan
-        high_p = float(q.get("high", np.nan)) if q is not None else np.nan
-        low_p = float(q.get("low", np.nan)) if q is not None else np.nan
-        close_p = float(q.get("close", price)) if q is not None else price
+        open_p = safe_float(q.get("open")) if q is not None else np.nan
+        high_p = safe_float(q.get("high")) if q is not None else np.nan
+        low_p = safe_float(q.get("low")) if q is not None else np.nan
+        close_p = safe_float(q.get("close"), price) if q is not None else price
 
         # 一字板：开=高=低=收；T 字板：开=收=涨停价但盘中打开。
         ohlc_valid = all(np.isfinite(x) for x in (open_p, high_p, low_p, close_p))

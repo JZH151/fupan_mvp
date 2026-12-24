@@ -237,9 +237,23 @@ def fetch_stock_history(codes: Iterable[str], trade_date: str, max_workers: int 
     if not targets:
         return pd.DataFrame()
     existing = db.query(
-        "SELECT DISTINCT code FROM daily_quote WHERE trade_date = ?", (trade_date,)
+        "SELECT code, name FROM daily_quote WHERE trade_date = ?", (trade_date,)
     )
-    done = set(existing["code"].tolist()) if not existing.empty else set()
+    name_map = (
+        {
+            str(c).zfill(6): str(n)
+            for c, n in zip(existing["code"], existing["name"])
+            if str(n or "").strip()
+        }
+        if not existing.empty
+        else {}
+    )
+    # 腾讯快照兜底写入的行 open/high/low 为空，不能算作已补齐 OHLC，否则永远不再回填
+    priced = db.query(
+        "SELECT DISTINCT code FROM daily_quote WHERE trade_date = ? AND open IS NOT NULL",
+        (trade_date,),
+    )
+    done = {str(c).zfill(6) for c in priced["code"].tolist()} if not priced.empty else set()
     todo = [c for c in targets if c not in done]
     if not todo:
         return pd.DataFrame()
@@ -285,7 +299,7 @@ def fetch_stock_history(codes: Iterable[str], trade_date: str, max_workers: int 
                              - float(_num(df.iloc[[pos]], ("low",), np.nan).iloc[0])) / prev_close * 100 \
                     if np.isfinite(prev_close) and prev_close > 0 else np.nan
                 return pd.DataFrame([{
-                    "trade_date": trade_date, "code": code, "name": "",
+                    "trade_date": trade_date, "code": code, "name": name_map.get(code, ""),
                     "open": open_,
                     "high": float(_num(df.iloc[[pos]], ("high",), np.nan).iloc[0]),
                     "low": float(_num(df.iloc[[pos]], ("low",), np.nan).iloc[0]),
@@ -307,7 +321,7 @@ def fetch_stock_history(codes: Iterable[str], trade_date: str, max_workers: int 
                 {
                     "trade_date": trade_date,
                     "code": code,
-                    "name": str(row.get("名称", "")),
+                    "name": str(row.get("名称", "") or "") or name_map.get(code, ""),
                     "open": float(_num(df.iloc[[-1]], ("开盘价",), np.nan).iloc[0]),
                     "high": float(_num(df.iloc[[-1]], ("最高价",), np.nan).iloc[0]),
                     "low": float(_num(df.iloc[[-1]], ("最低价",), np.nan).iloc[0]),

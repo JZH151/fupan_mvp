@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from data_pipeline import db
-from data_pipeline.limit_up import load_limit_up
+from data_pipeline.limit_up import load_limit_up, safe_float, safe_int
 
 
 def heat_score(zt_count: int, median_pct: float) -> float:
@@ -76,32 +76,35 @@ def compute_sector_heat(trade_date: str) -> pd.DataFrame:
         zt_count = len(zt_in_board)
 
         daily_rec = daily_map.get(board_name)
-        pct_val = float(getattr(daily_rec, "pct", np.nan)) if daily_rec is not None else np.nan
-        amount_val = float(getattr(daily_rec, "amount", np.nan)) if daily_rec is not None else np.nan
+        pct_val = safe_float(getattr(daily_rec, "pct", np.nan)) if daily_rec is not None else np.nan
+        amount_val = safe_float(getattr(daily_rec, "amount", np.nan)) if daily_rec is not None else np.nan
 
         if not np.isfinite(pct_val):
-            pct_val = float(getattr(board_rec, "pct", np.nan))
+            pct_val = safe_float(getattr(board_rec, "pct", np.nan))
         # 成分缓存可能只含涨停股（同花顺源只抓涨停股所属概念），不能拿它冒充板块涨幅；
         # 仅在没有真实概念板块数据（行业兜底）时才用个股涨幅中位数近似。
         if not np.isfinite(pct_val) and not has_concept_data and not quote_idx.empty and codes:
-            sampled = [
-                float(quote_idx.loc[c].get("pct", np.nan))
-                for c in codes
-                if c in quote_idx.index and np.isfinite(float(quote_idx.loc[c].get("pct", np.nan)))
-            ]
+            sampled = []
+            for c in codes:
+                if c not in quote_idx.index:
+                    continue
+                val = safe_float(quote_idx.loc[c].get("pct"))
+                if np.isfinite(val):
+                    sampled.append(val)
             if sampled:
                 pct_val = float(np.median(sampled))
 
         if not np.isfinite(amount_val) and not has_concept_data and not quote_idx.empty and codes:
             sampled_amount = [
-                float(quote_idx.loc[c].get("amount", 0) or 0)
+                safe_float(quote_idx.loc[c].get("amount"))
                 for c in codes
                 if c in quote_idx.index
             ]
+            sampled_amount = [val for val in sampled_amount if np.isfinite(val)]
             if sampled_amount:
                 amount_val = float(np.sum(sampled_amount))
         if not np.isfinite(amount_val):
-            amount_val = float(getattr(board_rec, "amount", 0) or 0)
+            amount_val = safe_float(getattr(board_rec, "amount", 0), 0.0)
 
         leader_code = ""
         leader_name = ""
@@ -109,18 +112,22 @@ def compute_sector_heat(trade_date: str) -> pd.DataFrame:
         if zt_in_board and not zt_idx.empty:
             candidates = zt_idx.loc[[c for c in zt_in_board if c in zt_idx.index]]
             if not candidates.empty:
-                best = candidates["pct"].astype(float).idxmax()
-                leader_code = str(best)
-                leader_name = str(candidates.loc[best, "name"])
-                leader_pct = float(candidates.loc[best, "pct"])
+                candidate_pcts = pd.to_numeric(candidates["pct"], errors="coerce")
+                if candidate_pcts.notna().any():
+                    best = candidate_pcts.idxmax()
+                    leader_code = str(best)
+                    leader_name = str(candidates.loc[best, "name"])
+                    leader_pct = float(candidate_pcts.loc[best])
         elif not quote_idx.empty and codes:
             available = [c for c in codes if c in quote_idx.index]
             if available:
                 sample = quote_idx.loc[available]
-                best = sample["pct"].astype(float).idxmax()
-                leader_code = str(best)
-                leader_name = str(sample.loc[best, "name"])
-                leader_pct = float(sample.loc[best, "pct"])
+                sample_pcts = pd.to_numeric(sample["pct"], errors="coerce")
+                if sample_pcts.notna().any():
+                    best = sample_pcts.idxmax()
+                    leader_code = str(best)
+                    leader_name = str(sample.loc[best, "name"])
+                    leader_pct = float(sample_pcts.loc[best])
         if not leader_name:
             leader_name = str(getattr(board_rec, "leader", "") or "")
 
@@ -135,10 +142,10 @@ def compute_sector_heat(trade_date: str) -> pd.DataFrame:
                 "leader_name": leader_name,
                 "leader_pct": round(float(leader_pct), 2) if np.isfinite(leader_pct) else np.nan,
                 "heat_score": heat_score(zt_count, pct_val),
-                "member_count": int(getattr(board_rec, "member_count", 0) or 0),
-                "sub_themes": int(getattr(board_rec, "sub_themes", 0) or 0),
-                "up_count": int(getattr(board_rec, "up_count", 0) or 0),
-                "down_count": int(getattr(board_rec, "down_count", 0) or 0),
+                "member_count": safe_int(getattr(board_rec, "member_count", 0), 0),
+                "sub_themes": safe_int(getattr(board_rec, "sub_themes", 0), 0),
+                "up_count": safe_int(getattr(board_rec, "up_count", 0), 0),
+                "down_count": safe_int(getattr(board_rec, "down_count", 0), 0),
             }
         )
 
