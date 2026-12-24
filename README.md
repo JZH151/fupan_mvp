@@ -28,9 +28,10 @@ streamlit run web/app.py
 2. 打开 <https://share.streamlit.io>，用 GitHub 登录，点 **New app**。
 3. 选择仓库、分支，Main file path 填 `web/app.py`，Python version 选 3.11。
 4. 点 **Deploy**，首次启动会自动建库并初始化最近 5 个交易日（约 1–3 分钟）。
-5. 手机浏览器打开分配到的 `https://xxx.streamlit.app`，Chrome 菜单选「添加到主屏幕」，即可像 APP 一样全屏使用。
+5. 手机浏览器打开分配到的 `https://xxx.streamlit.app/~/+/`（**必须带 `/~/+/` 独立入口前缀**），Chrome 菜单选「添加到主屏幕」，即可像 APP 一样全屏使用。
 
-说明：免费层文件系统不持久，服务重启后 `data/fupan.db` 会重建，但侧边栏会自动增量刷新到最新交易日；
+说明：Streamlit 社区云会把 `https://xxx.streamlit.app/涨停回调` 这类地址套进 `share.streamlit.io` 外层页面，应用本身运行在 `<iframe src="https://xxx.streamlit.app/~/+/…">` 里；iframe sandbox 不含 `allow-top-navigation`，Chromium 也不允许从子框架唤起外部 App，所以点击东财 App 深链（`intent://` / `eastmoney://`）只会让框架白屏。直接访问 `/~/+/` 独立入口时应用是顶层文档，深链才能正常唤起东财 App；站内导航、个股详情、消息详情与分享链接都会自动保留 `/~/+/` 前缀（本地运行时为根路径 `/`）。
+免费层文件系统不持久，服务重启后 `data/fupan.db` 会重建，但侧边栏会自动增量刷新到最新交易日；
 本地股票表 `data/stock_universe.csv` 随仓库提交，不会重复产生 29 秒的联网等待。
 免费应用一段时间不访问会休眠，首次打开需等待约半分钟。
 
@@ -111,7 +112,7 @@ push2 临时限流，初始化会记录告警并继续，稍后点击侧边栏�
 
 所有 K 线区域在指标下方、图表上方提供「在东方财富 APP 看 K 线」入口：手机端按系统（iOS / Android）唤起东方财富 App 个股行情页，并保留「东财网页行情（备选）」回退；电脑端直接打开东财网页行情页。iOS 深链使用 `target="_self"` 触发，避免手机浏览器拦截 `target="_blank"` 下的自定义 Scheme；Android 把 `dfcft://` 深链转为 `intent://…#Intent;scheme=dfcft;package=com.eastmoney.android.berlin;S.browser_fallback_url=<URL 编码的东财网页行情>;end` 链接，由 Chromium 内核（狐猴、Chrome 等）拦截后交给系统唤起东财 App——直接导航 `dfcft://` 会把当前标签页留在空白/报错页、子框架 iframe 触发又会被 Chromium 内核拦截，`intent://` 则保持当前页面不动、可连续点击；显式指定东财 App 包名降低解析歧义，并附带 `S.browser_fallback_url`，外部应用无法启动或被拦截时改为在当前标签页回退东财网页行情，避免停在空白/报错页。微信、QQ、微博、钉钉、支付宝等内置浏览器会拦截自定义 Scheme，识别到这些 UA 时自动改为东财网页行情页。
 
-涨停池、题材轮动成分股、消息面利好个股、大数据明细、自动选股、昨涨停表现、涨停回调、自选股等表格中的股票名称均可点击：手机端（已安装东方财富 App）由 `stock_table` 在主文档直接渲染 HTML 表格，名称列是真实的 `<a class="stock-link" href="intent://…;end" target="_self">` 锚点（iOS 为 `eastmoney://`），手指点击即原生导航唤起东方财富 App 个股行情页，点击区域为圆角按钮样式（约 76×38px）可连续点开多只个股；表格正上方另有一行「⚡ 直跳东财 APP」大号股票胶囊（同为真实锚点）。不再使用 dataframe 的 `LinkColumn` 点击：它在 canvas 上由`window.open(url, "_blank")` 打开新标签，自定义 Scheme/`intent://` 在新标签里缺少主文档用户手势，手机浏览器（狐猴等）不会交给 App，只会停在空白页；此前用同源 iframe 钩子改写 `window.open` 也因跳转由 iframe 脚本发起、受沙箱与手势限制而在手机上失效，现已完全移除该钩子。需要排序或勾选行在本页看 K 线时展开「完整表格」，其中保留原始 `st.dataframe`（名称列为纯文本，避免误触空白页）；电脑端与微信/QQ 等内置浏览器仍用 `st.dataframe` + `LinkColumn` 打开本站个股详情页（含 K 线与东财入口）。
+涨停池、题材轮动成分股、消息面利好个股、大数据明细、自动选股、昨涨停表现、涨停回调、自选股等表格中的股票名称均可点击：手机端（已安装东方财富 App）由 `stock_table` 在主文档直接渲染 HTML 表格，名称列是真实的 `<a class="stock-link" href="intent://…;end" target="_self">` 锚点（iOS 为 `eastmoney://`），手指点击即原生导航唤起东方财富 App 个股行情页，点击区域为圆角按钮样式（约 76×38px）可连续点开多只个股；表格正上方另有一行「⚡ 直跳东财 APP」大号股票胶囊（同为真实锚点）。不再使用 dataframe 的 `LinkColumn` 点击：它在 canvas 上由`window.open(url, "_blank")` 打开新标签，自定义 Scheme/`intent://` 在新标签里缺少主文档用户手势，手机浏览器（狐猴等）不会交给 App，只会停在空白页；此前用同源 iframe 钩子改写 `window.open` 也因跳转由 iframe 脚本发起、受沙箱与手势限制而在手机上失效，现已完全移除该钩子。需要排序或勾选行在本页看 K 线时展开「完整表格」，其中保留原始 `st.dataframe`（名称列为纯文本，避免误触空白页）；电脑端与微信/QQ 等内置浏览器仍用 `st.dataframe` + `LinkColumn` 打开本站个股详情页（含 K 线与东财入口）。注意：Streamlit 社区云把应用放在外层页面的 iframe 中，iframe 内无法唤起外部 App；手机端请使用 `https://<app>.streamlit.app/~/+/` 独立入口打开本站（站内导航、详情与分享链接由 `site_path` 自动保留 `/~/+/` 前缀）。
 
 涨停池、自动选股、涨停回调与站内自选股页面提供「批量添加到东方财富 APP 自选」折叠区：把当前列表整理成一行一个的 6 位代码，可一键复制后到东方财富 APP「自选 → 右上角 + → 批量添加 → 粘贴代码 → 确定」（可先新建分组），也可导出 TXT 在电脑端「功能 → 盘口窗口 → 自选导入 → 添加文档 .txt」导入；东财同一通行证账号下 App / 电脑 / 网页自选自动云同步。东方财富 App 未开放通过 URL Scheme 或网页接口写入自选股，因此保留一次粘贴/导入步骤，无法从网页静默批量入库。
 

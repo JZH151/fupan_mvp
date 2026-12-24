@@ -23,7 +23,7 @@ import streamlit as st
 
 from data_pipeline import db
 from data_pipeline.fetch_daily import initialize, refresh_latest
-from web.components.ui import PLOTLY_CONFIG
+from web.components.ui import PLOTLY_CONFIG, site_path
 
 THEME_CSS = """
 <style>
@@ -401,13 +401,13 @@ def apply_theme(current: str = "") -> None:
     st.markdown(THEME_CSS.replace("{{", "{").replace("}}", "}"), unsafe_allow_html=True)
     st.markdown(
         '<div class="app-header"><div class="app-logo">复盘盒子</div>'
-        '<form class="app-search-form" action="/" method="get">'
+        f'<form class="app-search-form" action="{site_path("")}" method="get">'
         '<input class="app-search" type="search" name="q" placeholder="🔍 搜索题材、概念、个股、消息" />'
         '<button class="app-search-btn" type="submit">搜索</button></form></div>',
         unsafe_allow_html=True,
     )
     links = "".join(
-        f'<a class="{"active" if key == current else ""}" href="{href}">'
+        f'<a class="{"active" if key == current else ""}" href="{site_path(href)}">'
         f'<span class="ico">{icon}</span>{label}</a>'
         for key, icon, label, href in NAV_ITEMS
     )
@@ -779,7 +779,7 @@ def _global_search(q: str) -> None:
             hit = heat[heat["board_name"].astype(str).str.contains(q, regex=False)]
             hit = hit.sort_values("heat_score", ascending=False).head(12)
             for rec in hit.itertuples(index=False):
-                href = f"/{quote('题材轮动')}?date={latest}&concept={quote(str(rec.board_name))}"
+                href = site_path(f"{quote('题材轮动')}?date={latest}&concept={quote(str(rec.board_name))}")
                 score = float(rec.heat_score or 0) if pd.notna(rec.heat_score) else 0
                 board_cards.append(
                     f'<a class="entry-card" href="{href}"><span class="ico">🔄</span>'

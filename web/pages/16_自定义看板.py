@@ -21,7 +21,7 @@ from data_pipeline import db
 from data_pipeline.notes import load_notes
 from data_pipeline.watchlist import load_watchlist
 from web.app import apply_theme, color_chip, render_sidebar
-from web.components.ui import PLOTLY_CONFIG
+from web.components.ui import PLOTLY_CONFIG, site_path
 
 apply_theme("dashboard")
 st.title("自定义看板")
@@ -131,7 +131,7 @@ def _module_sentiment() -> None:
             xaxis=dict(tickformat="%m-%d", gridcolor="#1b2230"), showlegend=False,
         )
         st.plotly_chart(fig, use_container_width=True, config=PLOTLY_CONFIG)
-    st.markdown(f'<a class="stock-link" href="/{quote("情绪周期")}">查看情绪周期 →</a>',
+    st.markdown(f'<a class="stock-link" href="{site_path(quote("情绪周期"))}">查看情绪周期 →</a>',
                 unsafe_allow_html=True)
 
 
@@ -178,7 +178,7 @@ def _module_themes() -> None:
         view[["板块", "热度分", "涨停家数", "涨幅(%)", "龙头", "成分数"]],
         use_container_width=True, hide_index=True, height=260,
     )
-    st.markdown(f'<a class="stock-link" href="/{quote("题材轮动")}">查看题材轮动 →</a>',
+    st.markdown(f'<a class="stock-link" href="{site_path(quote("题材轮动"))}">查看题材轮动 →</a>',
                 unsafe_allow_html=True)
 
 
@@ -220,7 +220,7 @@ def _module_watchlist() -> None:
         cols = ["代码", "名称", "最新价", "当日涨跌幅(%)", "加入以来(%)",
                 "当日涨停", "连板", "所属题材"]
         st.dataframe(watch[cols], use_container_width=True, hide_index=True, height=240)
-    st.markdown(f'<a class="stock-link" href="/{quote("自选股")}">查看自选股 →</a>',
+    st.markdown(f'<a class="stock-link" href="{site_path(quote("自选股"))}">查看自选股 →</a>',
                 unsafe_allow_html=True)
 
 
@@ -233,7 +233,7 @@ def _module_notes() -> None:
             with st.container(border=True):
                 st.markdown(f"**{rec.topic}**")
                 st.markdown(str(rec.content or ""))
-    st.markdown(f'<a class="stock-link" href="/{quote("复盘笔记")}">查看复盘笔记 →</a>',
+    st.markdown(f'<a class="stock-link" href="{site_path(quote("复盘笔记"))}">查看复盘笔记 →</a>',
                 unsafe_allow_html=True)
 
 

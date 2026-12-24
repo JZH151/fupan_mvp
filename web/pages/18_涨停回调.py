@@ -19,12 +19,12 @@ from data_pipeline.selector import sentiment_gate
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, eastmoney_batch_watchlist, stock_app_links, stock_pick_hint, stock_table,
+    download_csv, eastmoney_batch_watchlist, site_path, stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("picker")
 st.title("涨停回调选股")
-st.markdown('<a class="stock-link" href="/自动选股">← 自动选股（打板视角）</a>',
+st.markdown(f'<a class="stock-link" href="{site_path("自动选股")}">← 自动选股（打板视角）</a>',
             unsafe_allow_html=True)
 trade_date = render_sidebar()
 if not trade_date:

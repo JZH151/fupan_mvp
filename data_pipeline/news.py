@@ -731,7 +731,16 @@ def stock_tiles_html(stocks: list[dict], stock_url=None) -> str:
     for stock in stocks or []:
         code = str(stock.get("code", ""))
         name = html.escape(str(stock.get("name", code)))
-        href = html.escape(stock_url(code) if stock_url else f"/{quote('个股详情')}?code={code}")
+        if stock_url:
+            href = stock_url(code)
+        else:
+            try:
+                from web.components.ui import detail_url
+
+                href = detail_url(code)
+            except Exception:  # noqa: BLE001 - 无 Web 上下文时退回相对路径，仍保留部署前缀
+                href = f"{quote('个股详情')}?code={code}"
+        href = html.escape(href)
         pct = _finite(stock.get("pct"))
         if np.isfinite(pct):
             pct_class = "up" if pct > 0 else ("down" if pct < 0 else "flat")

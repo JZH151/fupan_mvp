@@ -19,7 +19,7 @@ from data_pipeline.news import (
 from web.app import apply_theme, bar_column, color_chip
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, news_detail_url, stock_app_links, stock_pick_hint, stock_table,
+    download_csv, news_detail_url, site_path, stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("news")
@@ -139,4 +139,5 @@ else:
         st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
         render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
 
-st.markdown('<div class="fab"><a href="/消息面?refresh=1" title="刷新消息">↻</a></div>', unsafe_allow_html=True)
+st.markdown(f'<div class="fab"><a href="{site_path("消息面?refresh=1")}" title="刷新消息">↻</a></div>',
+            unsafe_allow_html=True)

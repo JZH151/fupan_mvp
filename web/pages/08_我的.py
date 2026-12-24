@@ -15,6 +15,7 @@ st.set_page_config(page_title="我的 · fupan_mvp", page_icon="👤", layout="w
 from data_pipeline import db
 from data_pipeline.fetch_daily import initialize
 from web.app import apply_theme, color_chip, render_sidebar, sync_latest_data
+from web.components.ui import site_path
 
 apply_theme("me")
 st.title("我的")
@@ -79,7 +80,7 @@ pages = [
     ("/自定义看板", "🧩", "自定义看板", "自选模块组合，配置持久化"),
 ]
 cards = "".join(
-    f'<a class="entry-card" href="{href}"><span class="ico">{icon}</span>'
+    f'<a class="entry-card" href="{site_path(href)}"><span class="ico">{icon}</span>'
     f'<span class="entry-body"><b>{label}</b><i>{desc}</i></span></a>'
     for href, icon, label, desc in pages
 )

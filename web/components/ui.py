@@ -41,29 +41,48 @@ def _esc(value: object) -> str:
     return html.escape(str(value if value is not None else ""))
 
 
-def detail_url(code: object) -> str:
-    """个股详情页链接；在 Streamlit 中保留当前站点 origin。"""
-    code_text = str(code or "").zfill(6)
+def _site_base() -> str:
+    """当前站点的根地址，保留 Streamlit 社区云独立入口前缀 /~/+/。
+
+    Streamlit 社区云会把应用套在 share.streamlit.io 的外层页面里（iframe），
+    应用实际运行在 https://<app>.streamlit.app/~/+/… ；外层 iframe 的 sandbox
+    禁止顶层跳转、也不允许从子框架唤起外部 App，所以手机浏览器要直接打开
+    /~/+/ 独立入口。站内硬编码的绝对链接统一补上这个前缀，本地运行则为
+    http://host:port/。
+    """
+    origin = ""
+    path = ""
     try:
         import streamlit as st
 
         parsed = urlparse(st.context.url)
         origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else ""
+        path = parsed.path or ""
     except Exception:  # noqa: BLE001 - 裸运行环境没有 ScriptRunContext
-        origin = ""
-    return f"{origin}{quote('/个股详情')}?code={code_text}"
+        pass
+    if "/~/+/" in path:
+        base_path = path.split("/~/+/", 1)[0] + "/~/+/"
+    elif ".streamlit.app" in origin:
+        base_path = "/~/+/"
+    else:
+        base_path = "/"
+    return f"{origin}{base_path}"
+
+
+def site_path(path: str = "") -> str:
+    """把站内页面路径拼成带部署前缀的完整地址，如 site_path("涨停池?date=…")。"""
+    return f"{_site_base()}{str(path or '').lstrip('/')}"
+
+
+def detail_url(code: object) -> str:
+    """个股详情页链接；在 Streamlit 中保留当前站点及其部署前缀。"""
+    code_text = str(code or "").zfill(6)
+    return site_path(f"{quote('个股详情')}?code={code_text}")
 
 
 def news_detail_url(title: object) -> str:
-    """消息详情页链接；按快讯标题定位单条消息。"""
-    try:
-        import streamlit as st
-
-        parsed = urlparse(st.context.url)
-        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else ""
-    except Exception:  # noqa: BLE001 - 裸运行环境没有 ScriptRunContext
-        origin = ""
-    return f"{origin}{quote('/消息详情')}?title={quote(str(title or ''), safe='')}"
+    """消息详情页链接；按快讯标题定位单条消息，保留当前站点及其部署前缀。"""
+    return site_path(f"{quote('消息详情')}?title={quote(str(title or ''), safe='')}")
 
 
 def stock_link(code: object, name: object) -> str:

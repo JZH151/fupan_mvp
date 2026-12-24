@@ -24,11 +24,11 @@ from data_pipeline.watchlist import (
 )
 from web.app import apply_theme, color_chip
 from web.components.kline_chart import render_kline
-from web.components.ui import stock_link
+from web.components.ui import site_path, stock_link
 
 apply_theme("home")
 st.title("个股详情")
-st.markdown('<a class="stock-link" href="/涨停池">← 返回涨停池</a>', unsafe_allow_html=True)
+st.markdown(f'<a class="stock-link" href="{site_path("涨停池")}">← 返回涨停池</a>', unsafe_allow_html=True)
 
 raw_code = str(st.query_params.get("code", "") or "").strip()
 if not raw_code or not raw_code.isdigit():
@@ -86,12 +86,14 @@ if w2.button("加入多股对比", use_container_width=True, key="add_compare_bt
 if compare_codes:
     shown = compare_codes[:5]
     q_codes = ",".join(shown)
+    compare_href = site_path(f"{quote('多股对比')}?codes={q_codes}")
     st.markdown(
-        f'<a class="stock-link" href="/{quote("多股对比")}?codes={q_codes}">'
+        f'<a class="stock-link" href="{compare_href}">'
         f'对比已选 {len(shown)} 只（{q_codes}）→</a>',
         unsafe_allow_html=True,
     )
-st.markdown('<a class="stock-link" href="/自选股">查看自选股 →</a>', unsafe_allow_html=True)
+st.markdown(f'<a class="stock-link" href="{site_path("自选股")}">查看自选股 →</a>',
+            unsafe_allow_html=True)
 
 render_kline(code, name, height=520, show_metrics=True)
 
