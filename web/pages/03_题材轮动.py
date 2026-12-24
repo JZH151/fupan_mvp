@@ -24,7 +24,10 @@ from data_pipeline.theme_role import ROLE_COLORS, stock_roles, theme_lifecycle
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.heat_map import render_heat_map
 from web.components.kline_chart import render_kline
-from web.components.ui import PLOTLY_CONFIG, download_csv, rotation_matrix
+from web.components.ui import (
+    PLOTLY_CONFIG, STOCK_PICK_HINT, download_csv, rotation_matrix,
+    stock_link_column, stock_name_links,
+)
 
 PAGE_CSS = """
 <style>
@@ -436,11 +439,12 @@ else:
         cols = ["代码", "名称", "角色", "涨跌幅(%)", "连板", "成交额(亿)", "封单(亿)",
                 "换手率(%)", "涨停类型"]
         ranked = detail[[c for c in cols if c in detail.columns]].reset_index(drop=True)
-        st.caption(f"共 {len(ranked)} 只 · 点选任意一行查看个股 K 线")
+        st.caption(f"共 {len(ranked)} 只 · {STOCK_PICK_HINT}")
         download_csv(ranked, f"成分股_{_clean(selected_board)}_{trade_date}.csv", "导出成分股 CSV")
         picked = st.dataframe(
-            ranked, use_container_width=True, hide_index=False,
+            stock_name_links(ranked), use_container_width=True, hide_index=False,
             on_select="rerun", selection_mode="single-row",
+            column_config={"名称": stock_link_column("名称")},
         )
         if picked.selection.rows:
             stock = ranked.iloc[picked.selection.rows[0]]

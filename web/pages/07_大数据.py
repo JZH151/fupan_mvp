@@ -21,7 +21,9 @@ from data_pipeline.lhb import load_lhb
 from data_pipeline.limit_up import load_limit_up
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.kline_chart import render_kline
-from web.components.ui import download_csv, num_list
+from web.components.ui import (
+    STOCK_PICK_HINT, download_csv, num_list, stock_link_column, stock_name_links,
+)
 
 
 def _clean(name: object) -> str:
@@ -270,12 +272,13 @@ detail_cols = ["code", "name", "连板", "封单(亿)", "成交额(亿)", "主�
 detail = limit_up.sort_values("封单(亿)", ascending=False)[
     [c for c in detail_cols if c in limit_up.columns]
 ].rename(columns={"code": "代码", "name": "名称", "pct": "涨跌幅(%)", "limit_type": "涨停类型"})
-st.caption("点选任意一行查看个股 K 线")
+st.caption(STOCK_PICK_HINT)
 download_csv(detail, f"涨停资金明细_{trade_date}.csv", "导出资金明细 CSV")
 picked = st.dataframe(
-    detail, use_container_width=True, hide_index=False, height=380,
+    stock_name_links(detail), use_container_width=True, hide_index=False, height=380,
     on_select="rerun", selection_mode="single-row",
     column_config={
+        "名称": stock_link_column("名称"),
         "封单(亿)": st.column_config.NumberColumn(format="%.2f"),
         "成交额(亿)": st.column_config.NumberColumn(format="%.2f"),
         "主力净额(亿)": st.column_config.NumberColumn(format="%.2f"),

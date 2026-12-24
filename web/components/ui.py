@@ -95,7 +95,10 @@ def _eastmoney_parts(code: object) -> tuple[str, str, str]:
 
 
 def _client_platform() -> str:
-    """从当前请求 User-Agent 识别移动端系统：ios / android / ""。"""
+    """从当前请求 User-Agent 识别移动端系统：ios / android / ""。
+
+    微信、QQ、微博等内置浏览器会拦截自定义 URL Scheme，按桌面端处理并回退东财网页行情。
+    """
     try:
         import streamlit as st
 
@@ -109,6 +112,8 @@ def _client_platform() -> str:
     except Exception:  # noqa: BLE001 - 裸运行环境没有 ScriptRunContext
         return ""
     ua = ua.lower()
+    if any(tag in ua for tag in ("micromessenger", "qq/", "weibo", "dingtalk", "alipayclient")):
+        return ""
     if any(tag in ua for tag in ("iphone", "ipad", "ipod")):
         return "ios"
     if "android" in ua:
@@ -145,10 +150,10 @@ def eastmoney_link_html(code: object) -> str:
     web_url = eastmoney_quote_url(code)
     if app_url != web_url:
         links = [
-            f'<a class="stock-link" href="{_esc(app_url)}" rel="noopener">'
-            "在东方财富 APP 看 K 线 →</a>",
+            f'<a class="stock-link" href="{_esc(app_url)}" target="_self" '
+            'rel="noopener">在东方财富 APP 看 K 线 →</a>',
             f'<a class="stock-link ext-fallback" href="{_esc(web_url)}" '
-            f'target="_blank" rel="noopener">东财网页行情</a>',
+            f'target="_blank" rel="noopener">东财网页行情（备选）</a>',
         ]
     else:
         links = [
@@ -156,6 +161,33 @@ def eastmoney_link_html(code: object) -> str:
             'rel="noopener">东方财富网页看 K 线 →</a>',
         ]
     return f'<div class="ext-links">{"".join(links)}</div>'
+
+
+STOCK_PICK_HINT = "点股票名称打开个股详情；点左侧复选框在本页展开 K 线"
+
+
+def stock_name_links(
+    df: pd.DataFrame, *, code_col: str = "代码", name_col: str = "名称"
+) -> pd.DataFrame:
+    """展示副本：把名称列换成个股详情链接值，由 stock_link_column 还原显示股票名称。
+
+    手机上点击表格里的股票名称即可打开个股详情（含 K 线与东财入口），
+    不必再精确点中左侧的小复选框。
+    """
+    out = df.copy()
+    if code_col in out.columns and name_col in out.columns:
+        out[name_col] = [
+            f"{detail_url(code)}#{str(name)}"
+            for code, name in zip(out[code_col], out[name_col])
+        ]
+    return out
+
+
+def stock_link_column(label: str = "名称"):
+    """dataframe 名称链接列配置：URL 以 #股票名称 结尾，显示时取出名称文本。"""
+    import streamlit as st
+
+    return st.column_config.LinkColumn(label, display_text=r"#(.*)$")
 
 
 def pills(items: Iterable[tuple[str, str]], active: str = "") -> str:

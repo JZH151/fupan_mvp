@@ -18,7 +18,9 @@ from data_pipeline.news import (
 )
 from web.app import apply_theme, bar_column, color_chip
 from web.components.kline_chart import render_kline
-from web.components.ui import download_csv, news_detail_url
+from web.components.ui import (
+    STOCK_PICK_HINT, download_csv, news_detail_url, stock_link_column, stock_name_links,
+)
 
 apply_theme("news")
 st.title("消息面")
@@ -118,10 +120,10 @@ else:
     )
     show = bullish[["代码", "名称", "最新价", "涨跌幅(%)", "消息分",
                     "利好关键词", "题材", "利好标题", "时间", "来源"]]
-    st.caption("点选任意一行查看个股 K 线")
+    st.caption(STOCK_PICK_HINT)
     download_csv(show, "消息面利好个股.csv", "导出利好个股 CSV")
     picked = st.dataframe(
-        show,
+        stock_name_links(show),
         use_container_width=True,
         hide_index=False,
         height=460,
@@ -129,6 +131,7 @@ else:
         selection_mode="single-row",
         column_config={
             "代码": st.column_config.TextColumn(width="small"),
+            "名称": stock_link_column("名称"),
             "最新价": st.column_config.NumberColumn("最新价", format="%.2f"),
             "涨跌幅(%)": st.column_config.NumberColumn("涨跌幅(%)", format="%.2f"),
             "消息分": bar_column("消息分", "#ff4d4f", y_max=20),

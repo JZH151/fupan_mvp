@@ -22,7 +22,9 @@ from data_pipeline.prev_zt import (
 )
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.kline_chart import render_kline
-from web.components.ui import PLOTLY_CONFIG, download_csv
+from web.components.ui import (
+    PLOTLY_CONFIG, STOCK_PICK_HINT, download_csv, stock_link_column, stock_name_links,
+)
 
 BUCKETS = ["晋级涨停", "强势", "红盘", "小幅回落", "大面"]
 BUCKET_COLORS = {
@@ -226,11 +228,12 @@ if kw.strip():
 if bucket != "全部":
     table = table[table["表现"] == bucket]
 table = table.sort_values("今日涨跌幅(%)", ascending=False).reset_index(drop=True)
-st.caption(f"共 {len(table)} 只 · 点选任意一行查看个股 K 线")
+st.caption(f"共 {len(table)} 只 · {STOCK_PICK_HINT}")
 download_csv(table, f"昨涨停今日表现_{trade_date}.csv", "导出昨涨停表现 CSV")
 picked = st.dataframe(
-    table, use_container_width=True, hide_index=False, height=420,
+    stock_name_links(table), use_container_width=True, hide_index=False, height=420,
     on_select="rerun", selection_mode="single-row",
+    column_config={"名称": stock_link_column("名称")},
 )
 if picked.selection.rows:
     stock = table.iloc[picked.selection.rows[0]]

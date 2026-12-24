@@ -192,9 +192,14 @@ THEME_CSS = """
   .stock-link {{ color: #8fd0ff !important; text-decoration: none !important;
                  border-bottom: 1px dotted #4aa3df; }}
   .stock-link:hover {{ color: #fff !important; border-bottom-style: solid; }}
-  .ext-links {{ margin: 4px 0 10px; font-size: 12.5px; line-height: 1.6; }}
-  .ext-links a + a {{ margin-left: 14px; font-size: 11.5px; }}
-  .ext-links a.ext-fallback {{ color: #7c8aa0 !important; border-bottom-color: #3a4661; }}
+  .ext-links {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+                margin: 4px 0 10px; font-size: 12.5px; line-height: 1.6; }}
+  .ext-links a {{ display: inline-flex; align-items: center; padding: 4px 12px;
+                  border: 1px solid #2b5172 !important; border-radius: 999px;
+                  background: #122033; }}
+  .ext-links a:hover {{ color: #fff !important; border-color: #4aa3df !important; }}
+  .ext-links a.ext-fallback {{ color: #9fb0c8 !important; background: #101a2a;
+                               border-color: #2b3547 !important; font-size: 12px; }}
   .cell-name {{ font-weight: 700; color: #eef2f9; font-size: 12.5px; line-height: 1.3; }}
   .cell-meta {{ font-size: 10.5px; color: #8b9ab3; margin-top: 2px; }}
   .cell-code {{ font-size: 10px; color: #6b7a92; }}

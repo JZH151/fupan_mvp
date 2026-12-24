@@ -19,7 +19,9 @@ from data_pipeline.selector import MODES, STRICT_LIMITS, select_stocks
 from data_pipeline.signal_eval import evaluate as evaluate_signals
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
-from web.components.ui import download_csv
+from web.components.ui import (
+    STOCK_PICK_HINT, download_csv, stock_link_column, stock_name_links,
+)
 
 apply_theme("home")
 st.title("自动选股")
@@ -161,8 +163,9 @@ if composite:
             "涨停类型", "可参与度", "选股理由", "风险提示"]
 table = table[cols]
 download_csv(table, f"自动选股_{trade_date}.csv", "导出候选池 CSV")
+st.caption(STOCK_PICK_HINT)
 selected = st.dataframe(
-    table,
+    stock_name_links(table),
     use_container_width=True,
     hide_index=True,
     height=520,
@@ -170,6 +173,7 @@ selected = st.dataframe(
     selection_mode="single-row",
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
+        "名称": stock_link_column("名称"),
         "评分": progress_column("评分", "#a855f7", max_value=100),
         "四维综合分": progress_column("四维综合分", "#2f6fed", max_value=100),
         "封单额(亿)": st.column_config.NumberColumn(format="%.2f"),

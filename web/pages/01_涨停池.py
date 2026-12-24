@@ -17,7 +17,9 @@ st.set_page_config(page_title="涨停池 · fupan_mvp", page_icon="📈", layout
 from data_pipeline import db
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
-from web.components.ui import PLOTLY_CONFIG, download_csv
+from web.components.ui import (
+    PLOTLY_CONFIG, STOCK_PICK_HINT, download_csv, stock_link_column, stock_name_links,
+)
 
 apply_theme("home")
 st.title("涨停池")
@@ -77,10 +79,10 @@ cols = ["代码", "名称", "现价", "涨跌幅(%)", "封单金额(亿)", "成�
         "封单/成交额", "换手率(%)", "封板时间", "最后封板时间", "炸板次数",
         "涨停类型", "概念标签", "所属行业"]
 sorted_view = table[[c for c in cols if c in table.columns]].sort_values("封单金额(亿)", ascending=False)
-st.caption("点选表格中的任意一行，下方直接展开该股的 K 线")
+st.caption(STOCK_PICK_HINT)
 download_csv(sorted_view, f"涨停池_{trade_date}.csv", "导出涨停池 CSV")
 selected = st.dataframe(
-    sorted_view,
+    stock_name_links(sorted_view),
     use_container_width=True,
     hide_index=False,
     height=520,
@@ -88,6 +90,7 @@ selected = st.dataframe(
     selection_mode="single-row",
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
+        "名称": stock_link_column("名称"),
         "封单金额(亿)": bar_column("封单金额(亿)", "#ff4d4f"),
         "封单/成交额": progress_column("封单/成交额", "#ffb020", max_value=100),
     },
