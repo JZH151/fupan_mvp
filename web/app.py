@@ -396,7 +396,7 @@ def apply_theme(current: str = "") -> None:
         for key, icon, label, href in NAV_ITEMS
     )
     st.markdown(f'<div class="bottom-nav">{links}</div>', unsafe_allow_html=True)
-    # 同源 iframe 改写父页面 window.open：Android 深链锚点/表格名称改用隐藏 iframe 触发，iOS 走同页锚点
+    # 同源 iframe 改写父页面 window.open：Android 深链转 intent:// 唤起，iOS 走同页锚点
     st.iframe(eastmoney_open_hook_html(), height=1)
 
 

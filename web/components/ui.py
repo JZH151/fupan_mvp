@@ -68,10 +68,10 @@ def news_detail_url(title: object) -> str:
 
 def stock_link(code: object, name: object) -> str:
     """可点击的股票名称 HTML：手机端直跳东财 App，电脑端与内置浏览器打开站内个股详情。"""
-    scheme = _app_scheme(code, _client_platform())
-    if scheme:
+    href = _app_href(code, _client_platform())
+    if href:
         return (
-            f'<a class="stock-link" href="{_esc(scheme)}" target="_self" '
+            f'<a class="stock-link" href="{_esc(href)}" target="_self" '
             f'rel="noopener">{_esc(name)}</a>'
         )
     return (
@@ -149,15 +149,39 @@ def _app_scheme(code: object, platform: str) -> str:
     return f"dfcft://stock?market={market}&code={code_text}"
 
 
+def _android_intent_url(scheme_url: str) -> str:
+    """把 Android 自定义 Scheme 深链转成 Chromium 内核识别的 intent:// 链接。
+
+    狐猴、Chrome 等 Chromium 内核浏览器直接顶层导航 dfcft:// 会把当前标签页停在
+    空白/报错页，子框架（iframe）导航又会被内核拦截；intent:// 由浏览器拦截后交给
+    系统唤起东财 App，当前页面保持不动，可连续点击多只个股。
+    """
+    prefix, sep, rest = scheme_url.partition("://")
+    if not sep or prefix.lower() not in ("dfcft", "eastmoney"):
+        return scheme_url
+    return f"intent://{rest}#Intent;scheme={prefix.lower()};end"
+
+
+def _app_href(code: object, platform: str) -> str:
+    """写入 <a href> 的东财 App 唤起地址：Android 转 intent://，iOS 用原生 Scheme。"""
+    scheme = _app_scheme(code, platform)
+    if not scheme:
+        return ""
+    return _android_intent_url(scheme) if platform == "android" else scheme
+
+
 def _tap_url(code: object, platform: str) -> str:
-    """点击个股的跳转目标：手机端直跳东财 App 个股行情，其余打开站内个股详情。"""
+    """点击个股的跳转目标：手机端直跳东财 App 个股行情，其余打开站内个股详情。
+
+    返回原始 Scheme（Android 为 dfcft://），表格 LinkColumn 的 window.open 由同源
+    iframe 钩子截获并改写为 intent:// 唤起，避免手机浏览器新开空白标签。
+    """
     return _app_scheme(code, platform) or detail_url(code)
 
 
 def eastmoney_app_url(code: object) -> str:
-    """东方财富 App 个股行情深链；非移动端回退到东财网页行情页。"""
-    scheme = _app_scheme(code, _client_platform())
-    return scheme or eastmoney_quote_url(code)
+    """东方财富 App 个股行情唤起地址；非移动端回退到东财网页行情页。"""
+    return _app_href(code, _client_platform()) or eastmoney_quote_url(code)
 
 
 def stock_tap_url(code: object) -> str:
@@ -194,43 +218,27 @@ def stock_pick_hint() -> str:
 # Streamlit 的 LinkColumn 点击走 window.open(url, "_blank")：手机浏览器会新开空白标签，
 # 首次能唤起东财 App，返回后再次点击容易因弹窗/外链限制失效。这里在同源 iframe 里
 # 改写父页面 window.open，把东财自定义 Scheme 改为：
-#   Android：父页面内隐藏 iframe 导航（Android 厂商浏览器直接导航到 dfcft:// 会把当前
-#            标签页停在空白/报错页，iframe 触发则当前页面保持不动，可反复点击）；
+#   Android：父页面 <a> 点击 intent://… 顶层链接。Chromium 内核（狐猴、Chrome 等）直接
+#            导航 dfcft:// 会把当前标签页停在空白/报错页，子框架 iframe 触发又会被内核
+#            拦截；intent:// 由浏览器拦截后交给系统唤起东财 App，当前页面保持不动，
+#            可反复点击。
 #   iOS/其它：原生 <a target="_self"> 同页跳转（不新建标签）。
-# Android 下还会在父页面捕获阶段监听深链锚点点击，阻止当前标签页跳转并改为隐藏 iframe，
-# 覆盖 html 榜单、K 线入口与表格上方胶囊等所有 dfcft:// 链接。
 EASTMONEY_OPEN_HOOK_HTML = """<script>
 (function () {
   try {
     var p = window.parent;
     if (!p || p === window) return;
-    var useIframe = __USE_IFRAME__;
-    function launch(url) {
-      url = String(url || "").trim().split("#")[0];
-      if (!/^(dfcft|eastmoney):/i.test(url)) return false;
-      try {
-        var doc = p.document;
-        var frame = doc.createElement("iframe");
-        frame.style.position = "absolute";
-        frame.style.left = "-9999px";
-        frame.style.top = "-9999px";
-        frame.style.width = "1px";
-        frame.style.height = "1px";
-        frame.style.border = "0";
-        frame.style.opacity = "0";
-        frame.setAttribute("aria-hidden", "true");
-        frame.setAttribute("tabindex", "-1");
-        (doc.body || doc.documentElement).appendChild(frame);
-        frame.src = url;
-        p.setTimeout(function () {
-          if (frame.parentNode) frame.parentNode.removeChild(frame);
-        }, 2000);
-        return true;
-      } catch (e) {
-        return false;
-      }
+    var isAndroid = __ANDROID__;
+    function isAppUrl(url) {
+      return /^(dfcft|eastmoney):/i.test(url);
     }
-    function clickAnchor(url) {
+    function toIntent(url) {
+      var idx = url.indexOf("://");
+      if (idx <= 0) return url;
+      var scheme = url.slice(0, idx).toLowerCase();
+      return "intent://" + url.slice(idx + 3) + "#Intent;scheme=" + scheme + ";end";
+    }
+    function clickLink(url) {
       try {
         var doc = p.document;
         var a = doc.createElement("a");
@@ -247,30 +255,15 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
     }
     if (p.__fupanEmHook) return;
     p.__fupanEmHook = true;
-    if (useIframe) {
-      // Android：st.markdown 会清除内联 onclick，所以由父页面捕获阶段监听统一接管深链锚点，
-      // 阻止当前标签页跳转，改用隐藏 iframe 唤起东财 App。
-      p.document.addEventListener("click", function (ev) {
-        var el = ev.target;
-        while (el && el.nodeType === 1) {
-          if (el.tagName === "A") {
-            var href = el.getAttribute("href") || "";
-            if (/^(dfcft|eastmoney):/i.test(href.trim())) {
-              ev.preventDefault();
-              launch(href);
-              return;
-            }
-          }
-          el = el.parentNode;
-        }
-      }, true);
-    }
     var orig = p.open;
     p.open = function (url, target, features) {
-      if (typeof url === "string" && /^(dfcft|eastmoney):/i.test(url.trim())) {
-        url = url.trim().split("#")[0];
-        if (useIframe) { launch(url); } else { clickAnchor(url); }
-        return null;
+      if (typeof url === "string") {
+        // LinkColumn 链接以 #股票名称 结尾，转 intent:// 前先去掉片段
+        var clean = url.trim().split("#")[0];
+        if (isAppUrl(clean)) {
+          clickLink(isAndroid ? toIntent(clean) : clean);
+          return null;
+        }
       }
       return orig.apply(p, arguments);
     };
@@ -280,17 +273,17 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
 
 
 def eastmoney_open_hook_html(platform: str | None = None) -> str:
-    """按客户端平台生成深链钩子脚本：Android 走隐藏 iframe，其余走原生锚点。"""
+    """按客户端平台生成深链钩子脚本：Android 走 intent://，其余走原生锚点。"""
     if platform is None:
         platform = _client_platform()
     flag = "true" if platform == "android" else "false"
-    return EASTMONEY_OPEN_HOOK_HTML.replace("__USE_IFRAME__", flag)
+    return EASTMONEY_OPEN_HOOK_HTML.replace("__ANDROID__", flag)
 
 
 def stock_app_links(
     df: pd.DataFrame, *, code_col: str = "代码", name_col: str = "名称"
 ) -> None:
-    """手机端表格上方的大号个股胶囊：点击直跳东财 App（Android 由钩子改用隐藏 iframe 触发）。
+    """手机端表格上方的大号个股胶囊：点击直跳东财 App（Android 用 intent:// 链接）。
 
     表格 LinkColumn 的可点区域只覆盖文字本身，手指稍偏就会选中单元格而不是唤起 App；
     胶囊有独立的大点击区域、横向排列，可单手连续点开多只个股。
@@ -318,12 +311,12 @@ def stock_app_links(
         ):
             continue
         seen.add(code_text)
-        scheme = _app_scheme(code_text, platform)
-        if not scheme:
+        href = _app_href(code_text, platform)
+        if not href:
             continue
         label = str(name)
         chips.append(
-            f'<a class="stock-app-chip" href="{_esc(scheme)}" target="_self" '
+            f'<a class="stock-app-chip" href="{_esc(href)}" target="_self" '
             f'rel="noopener" title="{_esc(label)} {_esc(code_text)}">{_esc(label)}</a>'
         )
     if not chips:
@@ -341,8 +334,9 @@ def stock_name_links(
 ) -> pd.DataFrame:
     """展示副本：把名称列换成可点击链接值，由 stock_link_column 还原显示股票名称。
 
-    手机端链接为东财 App 深链，点击直接跳转东方财富 App 个股行情；
-    电脑端与微信等内置浏览器链接为站内个股详情页（含 K 线与东财入口）。
+    手机端链接为东财 App 深链（Android 原始 dfcft:// 由同源 iframe 钩子改写为 intent://），
+    点击直接跳转东方财富 App 个股行情；电脑端与微信等内置浏览器链接为站内个股详情页
+    （含 K 线与东财入口）。
     """
     out = df.copy()
     if code_col in out.columns and name_col in out.columns:
