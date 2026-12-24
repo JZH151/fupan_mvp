@@ -188,9 +188,8 @@ def _app_href(code: object, platform: str) -> str:
 def _tap_url(code: object, platform: str) -> str:
     """点击个股的跳转目标：手机端直跳东财 App 个股行情，其余打开站内个股详情。
 
-    Android 直接返回完整的 intent:// 链接（含包名与浏览器回退地址），即使同源 iframe
-    钩子未生效、LinkColumn 走原生 window.open，也不会把当前或新标签页导航到空白
-    dfcft:// 页面；钩子生效时负责把点击收敛为当前页隐藏锚点，避免新开标签。
+    手机端表格由 stock_table 在主文档直接渲染 <a> 锚点（_app_href）；这里集中给 HTML
+    榜单（stock_link）、K 线入口与电脑端 dataframe 链接值复用同一套地址规则。
     """
     return _app_href(code, platform) or detail_url(code)
 
@@ -228,97 +227,121 @@ def stock_pick_hint() -> str:
     """表格下方操作提示：手机端点击股票名称/胶囊直跳东财 App，电脑端打开站内详情。"""
     if _client_platform():
         return (
-            "点上方股票胶囊或表格名称直跳东方财富 APP（未能唤起时回退东财网页行情）；"
-            "点左侧复选框在本页展开 K 线"
+            "直接点下方表格里的股票名称或上方胶囊跳转东方财富 APP（未能唤起时回退东财网页行情）；"
+            "展开「完整表格」可排序并勾选行在本页看 K 线"
         )
     return "点股票名称打开个股详情；点左侧复选框在本页展开 K 线"
 
 
-# Streamlit 的 LinkColumn 点击走 window.open(url, "_blank")：手机浏览器会新开空白标签，
-# 首次能唤起东财 App，返回后再次点击容易因弹窗/外链限制失效。这里在同源 iframe 里
-# 改写父页面 window.open，把东财深链收敛为当前页隐藏 <a target="_self"> 点击：
-#   Android：表格名称列本身已是 intent://…;package=…;S.browser_fallback_url=…;end，
-#            钩子原样点击（不依赖 UA 判断或二次改写）；若收到旧格式 dfcft:// 也无条件
-#            转成带包名与回退地址的 intent://。Chromium 内核（狐猴、Chrome 等）拦截
-#            intent:// 后交给系统唤起东财 App；无法启动时回退东财网页行情，不会出现
-#            空白/报错页。
-#   iOS/其它：eastmoney:// 原生 <a target="_self"> 同页跳转（去掉 #名称 显示片段）。
-EASTMONEY_OPEN_HOOK_HTML = """<script>
-(function () {
-  try {
-    var p = window.parent;
-    if (!p || p === window) return;
-    var appPackage = "__APP_PACKAGE__";
-    function fallbackFor(url) {
-      var codeMatch = /[?&]code=(\\d{5,6})/.exec(url);
-      if (!codeMatch) return "";
-      var code = ("000000" + codeMatch[1]).slice(-6);
-      var marketMatch = /[?&]market=([01])/.exec(url);
-      var prefix =
-        code.indexOf("92") === 0 ? "bj" : (marketMatch && marketMatch[1] === "1" ? "sh" : "sz");
-      var path = prefix === "bj" ? "bj/" : prefix;
-      return "https://quote.eastmoney.com/" + path + code + ".html";
-    }
-    function toIntent(url) {
-      if (/^intent:/i.test(url)) return url;
-      var idx = url.indexOf("://");
-      if (idx <= 0) return url;
-      var scheme = url.slice(0, idx).toLowerCase();
-      var rest = url.slice(idx + 3);
-      var tail = ["scheme=" + scheme];
-      if (scheme === "dfcft") tail.push("package=" + appPackage);
-      var fallback = fallbackFor(url);
-      if (fallback) tail.push("S.browser_fallback_url=" + encodeURIComponent(fallback));
-      return "intent://" + rest + "#Intent;" + tail.join(";") + ";end";
-    }
-    function clickLink(url) {
-      try {
-        var doc = p.document;
-        var a = doc.createElement("a");
-        a.href = url;
-        a.target = "_self";
-        a.rel = "noopener";
-        a.style.cssText =
-          "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;";
-        (doc.body || doc.documentElement).appendChild(a);
-        a.click();
-        p.setTimeout(function () {
-          if (a.parentNode) a.parentNode.removeChild(a);
-        }, 120);
-      } catch (e) {}
-    }
-    if (p.__fupanEmHook) return;
-    p.__fupanEmHook = true;
-    var orig = p.open;
-    p.open = function (url, target, features) {
-      if (typeof url === "string") {
-        var raw = url.trim();
-        // Android 表格名称已是完整的 intent:// 链接，保留 #Intent;…;end 直接点击
-        if (/^intent:\\/\\//i.test(raw)) {
-          clickLink(raw);
-          return null;
-        }
-        // LinkColumn 链接以 #股票名称 结尾，显示名称不属于跳转地址
-        var clean = raw.split("#")[0];
-        if (/^dfcft:/i.test(clean)) {
-          clickLink(toIntent(clean));
-          return null;
-        }
-        if (/^eastmoney:/i.test(clean)) {
-          clickLink(clean);
-          return null;
-        }
-      }
-      return orig.apply(p, arguments);
-    };
-  } catch (e) {}
-})();
-</script>"""
+def _table_cell_text(value: object) -> str:
+    """表格单元格展示文本：空值用 —，浮点数保留两位并去掉无意义的小数尾巴。"""
+    if value is None:
+        return "—"
+    if isinstance(value, float):
+        if value != value:
+            return "—"
+        if abs(value - round(value)) < 1e-9:
+            return str(int(round(value)))
+        return f"{value:.2f}"
+    text = str(value).strip()
+    if not text or text.lower() in ("nan", "none", "nat"):
+        return "—"
+    return text
 
 
-def eastmoney_open_hook_html() -> str:
-    """生成同源 iframe 深链钩子脚本：Android 点击 intent://，iOS 点击 eastmoney://。"""
-    return EASTMONEY_OPEN_HOOK_HTML.replace("__APP_PACKAGE__", EASTMONEY_ANDROID_PACKAGE)
+def stock_table_html(
+    df: pd.DataFrame,
+    *,
+    code_col: str = "代码",
+    name_col: str = "名称",
+    max_height: int | None = None,
+    max_rows: int = 400,
+) -> str:
+    """手机端只读股票表格：名称列是主文档里的真实 <a> 链接。
+
+    Streamlit dataframe 的 LinkColumn 在 canvas 上由点击触发 window.open(url, "_blank")：
+    新标签里的自定义 Scheme / intent:// 缺少主文档用户手势，手机浏览器唤起不了东财 App，
+    只会停在空白页；即使同源 iframe 里改写 window.open，跳转由 iframe 脚本发起同样受
+    沙箱与手势限制。这里直接渲染主文档 HTML，名称锚点由手指点击原生导航：Android 为
+    完整 intent://（含包名与 S.browser_fallback_url），iOS 为 eastmoney://，点击区域也更大。
+    """
+    if df is None or df.empty:
+        return ""
+    platform = _client_platform()
+    has_code = code_col in df.columns
+    columns = list(df.columns)
+    head = "".join(f"<th>{_esc(col)}</th>" for col in columns)
+    rows: list[str] = []
+    for _, row in df.head(max_rows).iterrows():
+        cells: list[str] = []
+        for col in columns:
+            if col == name_col:
+                label = _esc(_table_cell_text(row[col]))
+                code = row[code_col] if has_code else ""
+                href = _app_href(code, platform) if platform in ("ios", "android") else ""
+                if href:
+                    cells.append(
+                        f'<td class="name-col"><a class="stock-link" '
+                        f'href="{_esc(href)}" target="_self" rel="noopener">'
+                        f"{label}</a></td>"
+                    )
+                else:
+                    cells.append(f'<td class="name-col">{label}</td>')
+            else:
+                cells.append(f"<td>{_esc(_table_cell_text(row[col]))}</td>")
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    style = f' style="max-height:{int(max_height)}px"' if max_height else ""
+    return (
+        f'<div class="table-wrap stock-table-wrap"{style}>'
+        f'<table class="grid-table stock-table"><thead><tr>{head}</tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table></div>'
+    )
+
+
+def stock_table(
+    df: pd.DataFrame,
+    *,
+    height: int = 420,
+    hide_index: bool = True,
+    column_config: dict | None = None,
+):
+    """股票表格：手机端用真实锚点 HTML 表，电脑端保持可排序 dataframe。
+
+    手机端名称列是主文档 <a href="intent://…">（iOS 为 eastmoney://），手指点击即原生
+    导航唤起东财 App，不再经过 canvas window.open 或 iframe 钩子；需要排序或勾选行在
+    本页看 K 线时展开「完整表格」（其中名称列为纯文本，避免误触空白页）。返回值仍是
+    st.dataframe 的选择状态，调用方继续用 ``selected.selection.rows`` 读取行号。
+    """
+    import streamlit as st
+
+    platform = _client_platform()
+    cfg = dict(column_config or {})
+    if platform in ("ios", "android"):
+        html_table = stock_table_html(df, max_height=height)
+        if html_table:
+            st.markdown(html_table, unsafe_allow_html=True)
+        cfg.pop("名称", None)
+        with st.expander("完整表格：排序 / 勾选行在本页看 K 线", expanded=False):
+            frame_kwargs: dict = dict(
+                use_container_width=True,
+                hide_index=hide_index,
+                height=height,
+                on_select="rerun",
+                selection_mode="single-row",
+            )
+            if cfg:
+                frame_kwargs["column_config"] = cfg
+            return st.dataframe(df, **frame_kwargs)
+    cfg.setdefault("名称", stock_link_column("名称"))
+    return st.dataframe(
+        stock_name_links(df),
+        use_container_width=True,
+        hide_index=hide_index,
+        height=height,
+        on_select="rerun",
+        selection_mode="single-row",
+        column_config=cfg,
+    )
 
 
 def stock_app_links(
@@ -388,11 +411,11 @@ def _cell_link(code: object, name: object, platform: str) -> str:
 def stock_name_links(
     df: pd.DataFrame, *, code_col: str = "代码", name_col: str = "名称"
 ) -> pd.DataFrame:
-    """展示副本：把名称列换成可点击链接值，由 stock_link_column 还原显示股票名称。
+    """展示副本：把名称列换成链接值，供电脑端站内详情表格 + LinkColumn 使用。
 
-    Android 链接值直接是完整 intent:// 链接（包名 + 浏览器回退地址），不依赖同源 iframe
-    钩子改写就能唤起东财 App；iOS 为 eastmoney:// 深链；电脑端与微信等内置浏览器链接为
-    站内个股详情页（含 K 线与东财入口）。
+    手机端表格由 stock_table 渲染主文档真实锚点，不再使用 dataframe LinkColumn（其
+    canvas window.open 在手机浏览器会新开空白标签且无法稳定唤起东财 App）；电脑端与
+    微信等内置浏览器的链接值为站内个股详情页（以 ``#名称`` 结尾供 LinkColumn 还原显示）。
     """
     out = df.copy()
     if code_col in out.columns and name_col in out.columns:
@@ -466,10 +489,10 @@ def eastmoney_batch_watchlist(
 
 
 def stock_link_column(label: str = "名称"):
-    """dataframe 名称链接列配置：从链接值中还原股票名称作为展示文本。
+    """dataframe 名称链接列配置：从 ``#名称`` 片段还原股票名称作为展示文本。
 
-    Android 的 intent:// 值用 Intent extra ``S.fupan_display`` 携带名称，iOS 与站内链接
-    以 ``#股票名称`` 结尾；按当前客户端平台选择对应的展示正则。
+    供电脑端 stock_table 的站内详情链接列使用；手机端表格名称列已是主文档真实锚点，
+    不经过 LinkColumn。
     """
     import streamlit as st
 

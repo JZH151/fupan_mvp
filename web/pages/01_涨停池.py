@@ -19,7 +19,7 @@ from web.app import apply_theme, bar_column, color_chip, progress_column, render
 from web.components.kline_chart import render_kline
 from web.components.ui import (
     PLOTLY_CONFIG, download_csv, eastmoney_batch_watchlist, stock_app_links,
-    stock_link_column, stock_name_links, stock_pick_hint,
+    stock_pick_hint, stock_table,
 )
 
 apply_theme("home")
@@ -84,16 +84,12 @@ st.caption(stock_pick_hint())
 download_csv(sorted_view, f"涨停池_{trade_date}.csv", "导出涨停池 CSV")
 eastmoney_batch_watchlist(sorted_view, filename=f"涨停池_{trade_date}.txt")
 stock_app_links(sorted_view)
-selected = st.dataframe(
-    stock_name_links(sorted_view),
-    use_container_width=True,
+selected = stock_table(
+    sorted_view,
     hide_index=False,
     height=520,
-    on_select="rerun",
-    selection_mode="single-row",
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
-        "名称": stock_link_column("名称"),
         "封单金额(亿)": bar_column("封单金额(亿)", "#ff4d4f"),
         "封单/成交额": progress_column("封单/成交额", "#ffb020", max_value=100),
     },

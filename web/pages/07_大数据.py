@@ -22,8 +22,7 @@ from data_pipeline.limit_up import load_limit_up
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, num_list, stock_app_links, stock_link_column, stock_name_links,
-    stock_pick_hint,
+    download_csv, num_list, stock_app_links, stock_pick_hint, stock_table,
 )
 
 
@@ -276,11 +275,9 @@ detail = limit_up.sort_values("封单(亿)", ascending=False)[
 st.caption(stock_pick_hint())
 download_csv(detail, f"涨停资金明细_{trade_date}.csv", "导出资金明细 CSV")
 stock_app_links(detail)
-picked = st.dataframe(
-    stock_name_links(detail), use_container_width=True, hide_index=False, height=380,
-    on_select="rerun", selection_mode="single-row",
+picked = stock_table(
+    detail, hide_index=False, height=380,
     column_config={
-        "名称": stock_link_column("名称"),
         "封单(亿)": st.column_config.NumberColumn(format="%.2f"),
         "成交额(亿)": st.column_config.NumberColumn(format="%.2f"),
         "主力净额(亿)": st.column_config.NumberColumn(format="%.2f"),

@@ -20,8 +20,7 @@ from data_pipeline.signal_eval import evaluate as evaluate_signals
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, eastmoney_batch_watchlist, stock_app_links, stock_link_column,
-    stock_name_links, stock_pick_hint,
+    download_csv, eastmoney_batch_watchlist, stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("home")
@@ -167,16 +166,11 @@ download_csv(table, f"自动选股_{trade_date}.csv", "导出候选池 CSV")
 eastmoney_batch_watchlist(table, filename=f"自动选股_{trade_date}.txt")
 st.caption(stock_pick_hint())
 stock_app_links(table)
-selected = st.dataframe(
-    stock_name_links(table),
-    use_container_width=True,
-    hide_index=True,
+selected = stock_table(
+    table,
     height=520,
-    on_select="rerun",
-    selection_mode="single-row",
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
-        "名称": stock_link_column("名称"),
         "评分": progress_column("评分", "#a855f7", max_value=100),
         "四维综合分": progress_column("四维综合分", "#2f6fed", max_value=100),
         "封单额(亿)": st.column_config.NumberColumn(format="%.2f"),

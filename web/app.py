@@ -23,7 +23,7 @@ import streamlit as st
 
 from data_pipeline import db
 from data_pipeline.fetch_daily import initialize, refresh_latest
-from web.components.ui import PLOTLY_CONFIG, eastmoney_open_hook_html
+from web.components.ui import PLOTLY_CONFIG
 
 THEME_CSS = """
 <style>
@@ -214,6 +214,19 @@ THEME_CSS = """
   .stock-app-chip:active, .stock-app-chip:hover {{ color: #fff !important;
                                                   border-color: #4aa3df !important;
                                                   background: #172a44; }}
+  /* 手机端股票表格：名称列是主文档真实锚点，滚动区域内固定表头并放大点击区域 */
+  .stock-table-wrap {{ overflow: auto; -webkit-overflow-scrolling: touch; }}
+  .stock-table-wrap thead th {{ position: sticky; top: 0; z-index: 1; }}
+  table.grid-table.stock-table {{ min-width: 0; width: max-content; }}
+  table.grid-table.stock-table th, table.grid-table.stock-table td {{ white-space: nowrap;
+                                                                      padding: 7px 8px; }}
+  table.grid-table.stock-table td.name-col {{ padding: 4px 6px; }}
+  table.grid-table.stock-table td.name-col .stock-link {{ display: inline-block; padding: 7px 10px;
+    border-bottom: none; border-radius: 8px; background: #122033; color: #8fd0ff !important;
+    font-weight: 700; font-size: 13px; }}
+  table.grid-table.stock-table td.name-col .stock-link:active,
+  table.grid-table.stock-table td.name-col .stock-link:hover {{ background: #172a44;
+    color: #fff !important; }}
   .cell-name {{ font-weight: 700; color: #eef2f9; font-size: 12.5px; line-height: 1.3; }}
   .cell-meta {{ font-size: 10.5px; color: #8b9ab3; margin-top: 2px; }}
   .cell-code {{ font-size: 10px; color: #6b7a92; }}
@@ -298,6 +311,9 @@ THEME_CSS = """
     .stock-app-bar {{ gap: 6px; padding-bottom: 6px; }}
     .stock-app-bar-label {{ font-size: 11px; }}
     .stock-app-chip {{ min-height: 38px; padding: 7px 13px; font-size: 13px; }}
+    table.grid-table.stock-table {{ width: max-content; font-size: 11.5px; }}
+    table.grid-table.stock-table th, table.grid-table.stock-table td {{ padding: 6px 6px; }}
+    table.grid-table.stock-table td.name-col .stock-link {{ padding: 8px 11px; font-size: 13.5px; }}
     .rank-card {{ padding: 10px 11px; gap: 8px; margin-bottom: 6px; }}
     .rank-num {{ min-width: 22px; font-size: 18px; }}
     .rank-title {{ font-size: 13px; }}
@@ -396,8 +412,6 @@ def apply_theme(current: str = "") -> None:
         for key, icon, label, href in NAV_ITEMS
     )
     st.markdown(f'<div class="bottom-nav">{links}</div>', unsafe_allow_html=True)
-    # 同源 iframe 改写父页面 window.open：Android 深链转 intent:// 唤起，iOS 走同页锚点
-    st.iframe(eastmoney_open_hook_html(), height=1)
 
 
 def bar_column(label: str, color: str = "#ff4d4f", y_max: float | None = None):

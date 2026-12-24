@@ -19,8 +19,7 @@ from data_pipeline.news import (
 from web.app import apply_theme, bar_column, color_chip
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, news_detail_url, stock_app_links, stock_link_column, stock_name_links,
-    stock_pick_hint,
+    download_csv, news_detail_url, stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("news")
@@ -124,16 +123,12 @@ else:
     st.caption(stock_pick_hint())
     download_csv(show, "消息面利好个股.csv", "导出利好个股 CSV")
     stock_app_links(show)
-    picked = st.dataframe(
-        stock_name_links(show),
-        use_container_width=True,
-        hide_index=False,
+    picked = stock_table(
+        show,
         height=460,
-        on_select="rerun",
-        selection_mode="single-row",
+        hide_index=False,
         column_config={
             "代码": st.column_config.TextColumn(width="small"),
-            "名称": stock_link_column("名称"),
             "最新价": st.column_config.NumberColumn("最新价", format="%.2f"),
             "涨跌幅(%)": st.column_config.NumberColumn("涨跌幅(%)", format="%.2f"),
             "消息分": bar_column("消息分", "#ff4d4f", y_max=20),
