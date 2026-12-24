@@ -193,31 +193,83 @@ def stock_pick_hint() -> str:
 
 # Streamlit 的 LinkColumn 点击走 window.open(url, "_blank")：手机浏览器会新开空白标签，
 # 首次能唤起东财 App，返回后再次点击容易因弹窗/外链限制失效。这里在同源 iframe 里
-# 改写父页面 window.open，把东财自定义 Scheme 改为原生 <a target="_self"> 同页跳转，
-# 保持在用户点击手势内且不新建标签，重复点击也能稳定唤起。
+# 改写父页面 window.open，把东财自定义 Scheme 改为：
+#   Android：父页面内隐藏 iframe 导航（Android 厂商浏览器直接导航到 dfcft:// 会把当前
+#            标签页停在空白/报错页，iframe 触发则当前页面保持不动，可反复点击）；
+#   iOS/其它：原生 <a target="_self"> 同页跳转（不新建标签）。
+# Android 下还会在父页面捕获阶段监听深链锚点点击，阻止当前标签页跳转并改为隐藏 iframe，
+# 覆盖 html 榜单、K 线入口与表格上方胶囊等所有 dfcft:// 链接。
 EASTMONEY_OPEN_HOOK_HTML = """<script>
 (function () {
   try {
     var p = window.parent;
-    if (!p || p === window || p.__fupanEmOpenHook) return;
-    p.__fupanEmOpenHook = true;
+    if (!p || p === window) return;
+    var useIframe = __USE_IFRAME__;
+    function launch(url) {
+      url = String(url || "").trim().split("#")[0];
+      if (!/^(dfcft|eastmoney):/i.test(url)) return false;
+      try {
+        var doc = p.document;
+        var frame = doc.createElement("iframe");
+        frame.style.position = "absolute";
+        frame.style.left = "-9999px";
+        frame.style.top = "-9999px";
+        frame.style.width = "1px";
+        frame.style.height = "1px";
+        frame.style.border = "0";
+        frame.style.opacity = "0";
+        frame.setAttribute("aria-hidden", "true");
+        frame.setAttribute("tabindex", "-1");
+        (doc.body || doc.documentElement).appendChild(frame);
+        frame.src = url;
+        p.setTimeout(function () {
+          if (frame.parentNode) frame.parentNode.removeChild(frame);
+        }, 2000);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+    function clickAnchor(url) {
+      try {
+        var doc = p.document;
+        var a = doc.createElement("a");
+        a.href = url;
+        a.target = "_self";
+        a.rel = "noopener";
+        a.style.display = "none";
+        (doc.body || doc.documentElement).appendChild(a);
+        a.click();
+        p.setTimeout(function () {
+          if (a.parentNode) a.parentNode.removeChild(a);
+        }, 120);
+      } catch (e) {}
+    }
+    if (p.__fupanEmHook) return;
+    p.__fupanEmHook = true;
+    if (useIframe) {
+      // Android：st.markdown 会清除内联 onclick，所以由父页面捕获阶段监听统一接管深链锚点，
+      // 阻止当前标签页跳转，改用隐藏 iframe 唤起东财 App。
+      p.document.addEventListener("click", function (ev) {
+        var el = ev.target;
+        while (el && el.nodeType === 1) {
+          if (el.tagName === "A") {
+            var href = el.getAttribute("href") || "";
+            if (/^(dfcft|eastmoney):/i.test(href.trim())) {
+              ev.preventDefault();
+              launch(href);
+              return;
+            }
+          }
+          el = el.parentNode;
+        }
+      }, true);
+    }
     var orig = p.open;
     p.open = function (url, target, features) {
       if (typeof url === "string" && /^(dfcft|eastmoney):/i.test(url.trim())) {
         url = url.trim().split("#")[0];
-        try {
-          var doc = p.document;
-          var a = doc.createElement("a");
-          a.href = url;
-          a.target = "_self";
-          a.rel = "noopener";
-          a.style.display = "none";
-          (doc.body || doc.documentElement).appendChild(a);
-          a.click();
-          setTimeout(function () {
-            if (a.parentNode) a.parentNode.removeChild(a);
-          }, 120);
-        } catch (e) {}
+        if (useIframe) { launch(url); } else { clickAnchor(url); }
         return null;
       }
       return orig.apply(p, arguments);
@@ -227,10 +279,18 @@ EASTMONEY_OPEN_HOOK_HTML = """<script>
 </script>"""
 
 
+def eastmoney_open_hook_html(platform: str | None = None) -> str:
+    """按客户端平台生成深链钩子脚本：Android 走隐藏 iframe，其余走原生锚点。"""
+    if platform is None:
+        platform = _client_platform()
+    flag = "true" if platform == "android" else "false"
+    return EASTMONEY_OPEN_HOOK_HTML.replace("__USE_IFRAME__", flag)
+
+
 def stock_app_links(
     df: pd.DataFrame, *, code_col: str = "代码", name_col: str = "名称"
 ) -> None:
-    """手机端表格上方的大号个股胶囊：原生 <a target="_self"> 直跳东财 App。
+    """手机端表格上方的大号个股胶囊：点击直跳东财 App（Android 由钩子改用隐藏 iframe 触发）。
 
     表格 LinkColumn 的可点区域只覆盖文字本身，手指稍偏就会选中单元格而不是唤起 App；
     胶囊有独立的大点击区域、横向排列，可单手连续点开多只个股。

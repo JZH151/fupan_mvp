@@ -23,7 +23,7 @@ import streamlit as st
 
 from data_pipeline import db
 from data_pipeline.fetch_daily import initialize, refresh_latest
-from web.components.ui import EASTMONEY_OPEN_HOOK_HTML, PLOTLY_CONFIG
+from web.components.ui import PLOTLY_CONFIG, eastmoney_open_hook_html
 
 THEME_CSS = """
 <style>
@@ -396,8 +396,8 @@ def apply_theme(current: str = "") -> None:
         for key, icon, label, href in NAV_ITEMS
     )
     st.markdown(f'<div class="bottom-nav">{links}</div>', unsafe_allow_html=True)
-    # 同源 iframe 改写父页面 window.open：表格名称列的东财深链改为同页 <a target="_self"> 点击
-    st.iframe(EASTMONEY_OPEN_HOOK_HTML, height=1)
+    # 同源 iframe 改写父页面 window.open：Android 深链锚点/表格名称改用隐藏 iframe 触发，iOS 走同页锚点
+    st.iframe(eastmoney_open_hook_html(), height=1)
 
 
 def bar_column(label: str, color: str = "#ff4d4f", y_max: float | None = None):
