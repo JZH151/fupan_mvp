@@ -18,7 +18,8 @@ from data_pipeline import db
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    PLOTLY_CONFIG, STOCK_PICK_HINT, download_csv, stock_link_column, stock_name_links,
+    PLOTLY_CONFIG, download_csv, eastmoney_batch_watchlist, stock_link_column,
+    stock_name_links, stock_pick_hint,
 )
 
 apply_theme("home")
@@ -79,8 +80,9 @@ cols = ["代码", "名称", "现价", "涨跌幅(%)", "封单金额(亿)", "成�
         "封单/成交额", "换手率(%)", "封板时间", "最后封板时间", "炸板次数",
         "涨停类型", "概念标签", "所属行业"]
 sorted_view = table[[c for c in cols if c in table.columns]].sort_values("封单金额(亿)", ascending=False)
-st.caption(STOCK_PICK_HINT)
+st.caption(stock_pick_hint())
 download_csv(sorted_view, f"涨停池_{trade_date}.csv", "导出涨停池 CSV")
+eastmoney_batch_watchlist(sorted_view, filename=f"涨停池_{trade_date}.txt")
 selected = st.dataframe(
     stock_name_links(sorted_view),
     use_container_width=True,

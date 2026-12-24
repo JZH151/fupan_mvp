@@ -23,7 +23,7 @@ from data_pipeline.watchlist import (
     update_item,
 )
 from web.app import apply_theme, color_chip, render_sidebar
-from web.components.ui import download_csv, stock_link
+from web.components.ui import download_csv, eastmoney_batch_watchlist, stock_link
 
 apply_theme("watch")
 st.title("自选股")
@@ -89,6 +89,10 @@ else:
     show_cols = ["代码", "名称", "分组", "最新价", "当日涨跌幅(%)", "加入以来(%)",
                  "当日涨停", "连板", "所属题材", "龙虎榜净买(亿)", "主力净额(亿)", "备注"]
     download_csv(view[show_cols], f"自选股_{trade_date}.csv", "导出自选股 CSV")
+    eastmoney_batch_watchlist(
+        view[show_cols], filename=f"自选股_{trade_date}.txt",
+        title="把站内自选批量添加到东方财富 APP 自选",
+    )
     st.dataframe(
         view[show_cols],
         use_container_width=True,

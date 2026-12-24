@@ -20,7 +20,8 @@ from data_pipeline.signal_eval import evaluate as evaluate_signals
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.kline_chart import render_kline
 from web.components.ui import (
-    STOCK_PICK_HINT, download_csv, stock_link_column, stock_name_links,
+    download_csv, eastmoney_batch_watchlist, stock_link_column, stock_name_links,
+    stock_pick_hint,
 )
 
 apply_theme("home")
@@ -163,7 +164,8 @@ if composite:
             "涨停类型", "可参与度", "选股理由", "风险提示"]
 table = table[cols]
 download_csv(table, f"自动选股_{trade_date}.csv", "导出候选池 CSV")
-st.caption(STOCK_PICK_HINT)
+eastmoney_batch_watchlist(table, filename=f"自动选股_{trade_date}.txt")
+st.caption(stock_pick_hint())
 selected = st.dataframe(
     stock_name_links(table),
     use_container_width=True,
