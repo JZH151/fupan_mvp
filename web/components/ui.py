@@ -264,14 +264,14 @@ def eastmoney_kline_block(code: object, name: str = "") -> str:
     return f"<h3>{_esc(title)}</h3>{eastmoney_link_html(digits)}"
 
 
-def stock_pick_hint() -> str:
+def stock_pick_hint(*, show_full_hint: bool = True) -> str:
     """表格下方操作提示：手机端点击股票名称/胶囊直跳东财 App，电脑端打开站内详情。"""
     if _client_platform():
-        return (
-            "直接点下方表格里的股票名称或上方胶囊跳转东方财富 APP（未能唤起时回退东财网页行情）；"
-            "展开「完整表格」可排序并勾选个股查看东财行情入口"
+        hint = (
+            "直接点下方表格里的股票名称或上方胶囊跳转东方财富 APP（未能唤起时回退东财网页行情）"
         )
-    return "点股票名称打开个股详情；点左侧复选框可勾选个股查看东财行情入口"
+        return hint + ("；展开「完整表格」可排序并勾选个股查看东财行情入口" if show_full_hint else "")
+    return "点股票名称打开个股详情" + ("；点左侧复选框可勾选个股查看东财行情入口" if show_full_hint else "")
 
 
 def _table_cell_text(value: object) -> str:
@@ -345,13 +345,15 @@ def stock_table(
     height: int = 420,
     hide_index: bool = True,
     column_config: dict | None = None,
+    full_table: bool = True,
 ):
     """股票表格：手机端用真实锚点 HTML 表，电脑端保持可排序 dataframe。
 
     手机端名称列是主文档 <a href="intent://…">（iOS 为 eastmoney://），手指点击即原生
-    导航唤起东财 App，不再经过 canvas window.open 或 iframe 钩子；需要排序或勾选行查看
-    东财行情入口时展开「完整表格」（其中名称列为纯文本，避免误触空白页）。返回值仍是
-    st.dataframe 的选择状态，调用方继续用 ``selected.selection.rows`` 读取行号。
+    导航唤起东财 App，不再经过 canvas window.open 或 iframe 钩子；默认提供「完整表格」
+    折叠区供排序与勾选行查看东财行情入口（其中名称列为纯文本，避免误触空白页），
+    传 ``full_table=False`` 可只保留 HTML 表格、返回 None。返回值仍是 st.dataframe
+    的选择状态，调用方继续用 ``selected.selection.rows`` 读取行号。
     """
     import streamlit as st
 
@@ -361,6 +363,8 @@ def stock_table(
         html_table = stock_table_html(df, max_height=height)
         if html_table:
             st.markdown(html_table, unsafe_allow_html=True)
+        if not full_table:
+            return None
         cfg.pop("名称", None)
         with st.expander("完整表格：排序 / 勾选行查看东财行情", expanded=False):
             frame_kwargs: dict = dict(

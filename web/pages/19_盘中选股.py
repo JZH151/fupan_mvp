@@ -174,7 +174,7 @@ def _render_body(mode: str, max_picks: int, min_lb: float, min_amount: float,
     stamp = as_of[:10] or str(trade_date or "盘中")
     download_csv(table, f"盘中选股_{mode}_{stamp}.csv", "导出候选池 CSV")
     eastmoney_batch_watchlist(table, filename=f"盘中选股_{mode}_{stamp}.txt")
-    st.caption(stock_pick_hint())
+    st.caption(stock_pick_hint(show_full_hint=False))
     stock_app_links(table)
 
     cfg = {
@@ -194,8 +194,8 @@ def _render_body(mode: str, max_picks: int, min_lb: float, min_amount: float,
         "风险提示": st.column_config.TextColumn(width="medium"),
     }
     cfg = {key: value for key, value in cfg.items() if key in table.columns}
-    selected = stock_table(table, height=520, column_config=cfg)
-    if selected.selection.rows:
+    selected = stock_table(table, height=520, column_config=cfg, full_table=False)
+    if selected and selected.selection.rows:
         stock = picks.iloc[int(selected.selection.rows[0])]
         st.markdown(
             f"### {stock['name']} · {stock['code']} · 评分与标签"

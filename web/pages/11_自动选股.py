@@ -167,11 +167,12 @@ if composite:
 table = table[cols]
 download_csv(table, f"自动选股_{trade_date}.csv", "导出候选池 CSV")
 eastmoney_batch_watchlist(table, filename=f"自动选股_{trade_date}.txt")
-st.caption(stock_pick_hint())
+st.caption(stock_pick_hint(show_full_hint=False))
 stock_app_links(table)
 selected = stock_table(
     table,
     height=520,
+    full_table=False,
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
         "评分": progress_column("评分", "#a855f7", max_value=100),
@@ -181,7 +182,7 @@ selected = stock_table(
         "风险提示": st.column_config.TextColumn(width="medium"),
     },
 )
-if selected.selection.rows:
+if selected and selected.selection.rows:
     stock = table.iloc[selected.selection.rows[0]]
     st.markdown(eastmoney_kline_block(stock["代码"], stock["名称"]), unsafe_allow_html=True)
     with st.expander(f"{stock['名称']} 评分明细与提示", expanded=True):

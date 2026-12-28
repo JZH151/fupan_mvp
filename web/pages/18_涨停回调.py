@@ -118,11 +118,12 @@ table = table[cols]
 
 download_csv(table, f"涨停回调_{trade_date}.csv", "导出候选池 CSV")
 eastmoney_batch_watchlist(table, filename=f"涨停回调_{trade_date}.txt")
-st.caption(stock_pick_hint())
+st.caption(stock_pick_hint(show_full_hint=False))
 stock_app_links(table)
 selected = stock_table(
     table,
     height=520,
+    full_table=False,
     column_config={
         "代码": st.column_config.TextColumn(width="small"),
         "评分": progress_column("评分", "#ff7a45", max_value=100),
@@ -137,7 +138,7 @@ selected = stock_table(
         "风险提示": st.column_config.TextColumn(width="medium"),
     },
 )
-if selected.selection.rows:
+if selected and selected.selection.rows:
     row_idx = int(selected.selection.rows[0])
     stock = picks.iloc[row_idx]
     st.markdown(
