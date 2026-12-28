@@ -42,13 +42,13 @@ def _screen(trade_date: str, window: int, min_gap: int, dd_lo: int, dd_hi: int,
 
 # ---- 筛选控件 ----
 c1, c2, c3, c4, c5 = st.columns([1.2, 1.1, 1.5, 1.1, 1.1])
-window = c1.slider("回调天数上限", 4, 15, 10, step=1,
+window = c1.slider("回调天数上限", 4, 15, 8, step=1,
                    help="最近一次涨停距复盘日的交易日数不超过该值（窗口越大，回调更久也更可能走弱）")
 min_gap = c2.slider("最少回调天数", 1, 5, 2, step=1,
                     help="涨停后至少经过多少个交易日，避免把次日刚断板的票当成回调")
-dd_lo, dd_hi = c3.slider("回撤幅度区间（%）", 3, 40, (4, 25), step=1,
+dd_lo, dd_hi = c3.slider("回撤幅度区间（%）", 3, 40, (5, 18), step=1,
                          help="自涨停后最高价到复盘日收盘价的回撤幅度范围；5%~12% 为模型最偏好区间")
-max_picks = c4.slider("最多展示", 5, 30, 15, step=5)
+max_picks = c4.slider("最多精选", 3, 20, 8, step=1)
 exclude_yizi = c5.checkbox("排除一字板", value=True,
                            help="一字板无换手，回调后的支撑参考性弱")
 only_first = st.checkbox("仅首板（排除连板股回调）", value=False,

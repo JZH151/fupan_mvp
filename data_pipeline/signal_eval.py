@@ -35,10 +35,10 @@ def _open_map() -> dict[str, dict[str, float]]:
     return result
 
 
-def evaluate(mode: str = "综合评分", max_picks: int = 10,
+def evaluate(mode: str = "综合评分", max_picks: int = 8,
              filters: dict | None = None, strict: bool = False,
              exclude_yizi: bool = False, tradable: bool = False,
-             composite: bool = True) -> dict:
+             composite: bool = True, quality: bool = True) -> dict:
     """对选股器信号逐笔撮合交易，返回指标与明细；数据不足时返回空指标。"""
     dates = sorted(db.get_available_dates())
     opens = _open_map()
@@ -47,7 +47,7 @@ def evaluate(mode: str = "综合评分", max_picks: int = 10,
     for signal_date in dates[:-1]:
         picks = select_stocks(signal_date, mode=mode, max_picks=max_picks,
                                 strict=strict, tradable=tradable,
-                                composite=composite)["picks"]
+                                composite=composite, quality=quality)["picks"]
         if exclude_yizi and not picks.empty and "limit_type" in picks.columns:
             picks = picks[picks["limit_type"] != "一字板"]
         if picks.empty:

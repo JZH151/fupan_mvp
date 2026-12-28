@@ -35,45 +35,48 @@ from data_pipeline.selector import sentiment_gate
 BEIJING_TZ = timezone(timedelta(hours=8))
 _EPS = 0.005
 
-# 六维评分（满分 100）：盘中动量、资金强度、分时盘口、封板状态、题材映射、实时情绪
-WEIGHTS = {"动量": 25, "资金": 25, "盘口": 20, "封板": 15, "题材": 5, "情绪": 10}
+# 六维评分（满分 100）：盘中资金与封板质量为先，动量/盘口次之，题材与情绪降权
+WEIGHTS = {"动量": 20, "资金": 30, "盘口": 15, "封板": 25, "题材": 5, "情绪": 5}
+
+# 高质量精选门槛（默认启用）：排除炸板回落、换手过高与封单不坚决的弱板，宁缺毋滥
+QUALITY_LIMITS = {"max_turnover": 12.0, "min_seal_amount_ratio": 0.15}
 
 # 选股模式：对候选池的过滤条件与排序偏好（用户可在页面再叠加最低量比/成交额门槛）
 MODES: dict[str, dict] = {
     "综合评分": {
-        "min_pct": 2.0, "max_pct": None, "min_lb": 1.0, "max_lb": None,
-        "min_amount": 8e7, "state": "any", "above_vwap": False, "min_speed": None,
+        "min_pct": 3.0, "max_pct": None, "min_lb": 1.2, "max_lb": None,
+        "min_amount": 1e8, "state": "any", "above_vwap": False, "min_speed": None,
         "min_amplitude": None, "min_turnover": None, "max_turnover": None,
         "min_range_pos": None, "sort_speed": False,
-        "desc": "全市场涨幅≥2%、量比≥1、成交额≥0.8 亿的放量强势股，按六维评分排序",
+        "desc": "全市场涨幅≥3%、量比≥1.2、成交额≥1 亿的放量强势股，按六维评分排序",
     },
     "强势涨停": {
-        "min_pct": 6.0, "max_pct": None, "min_lb": 1.0, "max_lb": None,
-        "min_amount": 8e7, "state": "near_limit", "above_vwap": False, "min_speed": None,
+        "min_pct": 8.0, "max_pct": None, "min_lb": 1.2, "max_lb": None,
+        "min_amount": 1e8, "state": "near_limit", "above_vwap": False, "min_speed": None,
         "min_amplitude": None, "min_turnover": None, "max_turnover": None,
         "min_range_pos": None, "sort_speed": False,
         "desc": "涨停 / 触板 / 距涨停≤1.5% 的冲板股，重点看封单、首封时间与连板地位",
     },
     "半路强势": {
-        "min_pct": 3.0, "max_pct": 8.5, "min_lb": 1.3, "max_lb": None,
-        "min_amount": 8e7, "state": "unsealed", "above_vwap": True, "min_speed": 0.0,
+        "min_pct": 4.0, "max_pct": 8.0, "min_lb": 1.5, "max_lb": None,
+        "min_amount": 1e8, "state": "unsealed", "above_vwap": True, "min_speed": 0.0,
         "min_amplitude": None, "min_turnover": None, "max_turnover": None,
         "min_range_pos": None, "sort_speed": False,
-        "desc": "涨 3%~8.5% 尚未封板、量比≥1.3、站上分时均价且涨速不为负的半路股",
+        "desc": "涨 4%~8% 尚未封板、量比≥1.5、站上分时均价且涨速不为负的半路股",
     },
     "盘中异动": {
-        "min_pct": 0.0, "max_pct": None, "min_lb": 1.0, "max_lb": None,
-        "min_amount": 5e7, "state": "unsealed", "above_vwap": False, "min_speed": 1.0,
+        "min_pct": 0.0, "max_pct": None, "min_lb": 1.3, "max_lb": None,
+        "min_amount": 8e7, "state": "unsealed", "above_vwap": False, "min_speed": 1.2,
         "min_amplitude": None, "min_turnover": None, "max_turnover": None,
         "min_range_pos": None, "sort_speed": True,
-        "desc": "5 分钟涨速≥1% 的盘中急拉股（涨幅≥0、未封板），按涨速排序",
+        "desc": "5 分钟涨速≥1.2% 的盘中急拉股（涨幅≥0、量比≥1.3、未封板），按涨速排序",
     },
     "低吸企稳": {
-        "min_pct": -3.0, "max_pct": 3.5, "min_lb": 0.5, "max_lb": 2.0,
-        "min_amount": 5e7, "state": "any", "above_vwap": True, "min_speed": None,
-        "min_amplitude": 2.0, "min_turnover": 1.0, "max_turnover": 10.0,
-        "min_range_pos": 0.4, "sort_speed": False,
-        "desc": "涨跌 -3%~+3.5%、站上分时均价、量比 0.5~2 且换手适中的盘中企稳标的",
+        "min_pct": -3.0, "max_pct": 3.5, "min_lb": 0.7, "max_lb": 2.0,
+        "min_amount": 8e7, "state": "any", "above_vwap": True, "min_speed": None,
+        "min_amplitude": 2.0, "min_turnover": 1.0, "max_turnover": 8.0,
+        "min_range_pos": 0.5, "sort_speed": False,
+        "desc": "涨跌 -3%~+3.5%、站上分时均价、量比 0.7~2 且换手适中的盘中企稳标的",
     },
 }
 
@@ -669,69 +672,69 @@ def _score(df: pd.DataFrame, env: dict) -> pd.DataFrame:
     amount = _num(out, "amount").fillna(0.0)
     main_net = _num(out, "main_net")
 
-    # ---- 动量 25：涨幅相对涨停幅度(12) + 涨速(8) + 5 分钟涨跌(5) ----
+    # ---- 动量 20：涨幅相对涨停幅度(10) + 涨速(6) + 5 分钟涨跌(4) ----
     rel = (pct / limit_pct).clip(-0.5, 1.0)
-    pct_part = pd.Series(np.interp(rel, [-0.5, 0.0, 0.3, 0.7, 1.0], [0, 2, 6, 9, 12]), index=out.index)
-    speed_part = pd.Series(np.interp(speed.fillna(0.0), [-1.5, 0.0, 0.5, 1.0, 2.0], [0, 3, 5.5, 7, 8]), index=out.index)
-    m5_part = pd.Series(np.interp(pct_5min.fillna(0.0), [-2.0, 0.0, 0.5, 1.0, 2.0], [0, 2, 3.5, 4.5, 5]), index=out.index)
+    pct_part = pd.Series(np.interp(rel, [-0.5, 0.0, 0.3, 0.7, 1.0], [0, 1.5, 5, 7.5, 10]), index=out.index)
+    speed_part = pd.Series(np.interp(speed.fillna(0.0), [-1.5, 0.0, 0.5, 1.0, 2.0], [0, 2.2, 4, 5.2, 6]), index=out.index)
+    m5_part = pd.Series(np.interp(pct_5min.fillna(0.0), [-2.0, 0.0, 0.5, 1.0, 2.0], [0, 1.5, 2.8, 3.6, 4]), index=out.index)
     out["动量分"] = (pct_part + speed_part + m5_part).clip(0, WEIGHTS["动量"])
 
-    # ---- 资金 25：量比(10) + 成交额排名(8) + 主力净流入占比(4) + 换手适中(3) ----
-    lb_part = pd.Series(np.interp(volume_ratio.fillna(1.0), [0.5, 1.0, 1.5, 2.5, 4.0], [0, 3.5, 6.5, 9, 10]), index=out.index)
+    # ---- 资金 30：量比(12) + 成交额排名(8) + 主力净流入占比(5) + 换手适中(5) ----
+    lb_part = pd.Series(np.interp(volume_ratio.fillna(1.0), [0.5, 1.0, 1.5, 2.5, 4.0], [0, 4, 7.5, 10.5, 12]), index=out.index)
     amt_part = _rank_pct(amount) * 8.0
     net_ratio = main_net / amount.where(amount > 0)
-    net_part = pd.Series(np.interp(net_ratio.fillna(0.0), [-0.08, 0.0, 0.03, 0.08], [0, 2, 3.2, 4]), index=out.index)
-    net_part = net_part.where(main_net.notna(), 2.0)
-    turn_part = pd.Series(np.interp(turnover.fillna(5.0), [0.5, 2.0, 6.0, 12.0, 25.0], [0.5, 1.8, 3.0, 1.8, 0.0]), index=out.index)
+    net_part = pd.Series(np.interp(net_ratio.fillna(0.0), [-0.08, 0.0, 0.03, 0.08], [0, 2.5, 4, 5]), index=out.index)
+    net_part = net_part.where(main_net.notna(), 2.5)
+    turn_part = pd.Series(np.interp(turnover.fillna(5.0), [0.5, 2.0, 6.0, 12.0, 25.0], [0.5, 2.5, 5.0, 2.5, 0.0]), index=out.index)
     out["资金分"] = (lb_part + amt_part + net_part + turn_part).clip(0, WEIGHTS["资金"])
 
-    # ---- 盘口 20：站上分时均价 VWAP(8) + 日内区间位置(7) + 开盘强度(5) ----
+    # ---- 盘口 15：站上分时均价 VWAP(6) + 日内区间位置(5) + 开盘强度(4) ----
     avg_price = _num(out, "avg_price")
     vwap_gap = (close / avg_price.where(avg_price > 0) - 1.0)
-    vwap_part = pd.Series(np.interp(vwap_gap.fillna(0.0).clip(-0.05, 0.05), [-0.02, -0.005, 0.0, 0.01, 0.02], [0, 2, 4, 6.5, 8]), index=out.index)
-    vwap_part = vwap_part.where(vwap_gap.notna(), 4.0)
+    vwap_part = pd.Series(np.interp(vwap_gap.fillna(0.0).clip(-0.05, 0.05), [-0.02, -0.005, 0.0, 0.01, 0.02], [0, 1.5, 3, 4.8, 6]), index=out.index)
+    vwap_part = vwap_part.where(vwap_gap.notna(), 3.0)
     range_pos = _num(out, "range_pos")
-    pos_part = range_pos.fillna(0.5).clip(0.0, 1.0) * 7.0
+    pos_part = range_pos.fillna(0.5).clip(0.0, 1.0) * 5.0
     open_pct = _num(out, "open_pct")
-    open_part = pd.Series(np.interp(open_pct.fillna(0.0), [-4, -1, 0, 2, 5], [0, 1.5, 2.5, 4, 5]), index=out.index)
-    open_part = open_part.where(open_pct.notna(), 2.5)
+    open_part = pd.Series(np.interp(open_pct.fillna(0.0), [-4, -1, 0, 2, 5], [0, 1.2, 2.0, 3.2, 4]), index=out.index)
+    open_part = open_part.where(open_pct.notna(), 2.0)
     out["盘口分"] = (vwap_part + pos_part + open_part).clip(0, WEIGHTS["盘口"])
 
-    # ---- 封板 15：封板状态(7) + 封单强度(5) + 首封时间与连板(3) - 炸板惩罚 ----
+    # ---- 封板 25：封板状态(10) + 封单强度(10) + 首封时间与连板(5) - 炸板惩罚 ----
     limit_up = out["is_limit_up"].astype(bool)
     touched = out["is_touched"].astype(bool)
     broken = out["is_broken"].astype(bool)
     dist = _num(out, "dist_to_limit")
     state_part = pd.Series(1.0, index=out.index, dtype=float)
-    state_part = state_part.where(~(dist <= 3.0), 2.5)
-    state_part = state_part.where(~(dist <= 1.5), 3.5)
-    state_part = state_part.where(~(dist <= 0.5), 4.5)
-    state_part = state_part.where(~(touched & ~limit_up), 2.5)
-    state_part = state_part.where(~limit_up, 7.0)
+    state_part = state_part.where(~(dist <= 3.0), 3.5)
+    state_part = state_part.where(~(dist <= 1.5), 5.0)
+    state_part = state_part.where(~(dist <= 0.5), 6.5)
+    state_part = state_part.where(~(touched & ~limit_up), 3.5)
+    state_part = state_part.where(~limit_up, 10.0)
 
     seal = _num(out, "seal_amount")
     float_mv = _num(out, "float_mv")
     r_float = (seal / float_mv.where(float_mv > 0)).fillna(0.0)
     r_amt = (seal / amount.where(amount > 0)).fillna(0.0)
-    curve_float = np.interp(r_float, [0.0, 0.005, 0.015, 0.03], [0.0, 1.5, 3.5, 5.0])
-    curve_amt = np.interp(r_amt, [0.0, 0.15, 0.4, 1.0], [0.0, 1.5, 3.5, 5.0])
+    curve_float = np.interp(r_float, [0.0, 0.005, 0.015, 0.03], [0.0, 3.0, 7.0, 10.0])
+    curve_amt = np.interp(r_amt, [0.0, 0.15, 0.4, 1.0], [0.0, 3.0, 7.0, 10.0])
     seal_part = pd.Series(np.where(float_mv > 0, curve_float, curve_amt), index=out.index)
-    seal_part = seal_part.where(~(limit_up & seal.isna()), 2.5)   # 涨停但池数据缺失给中性
+    seal_part = seal_part.where(~(limit_up & seal.isna()), 5.0)   # 涨停但池数据缺失给中性
     seal_part = seal_part.where(limit_up, 0.0)                   # 未涨停无封单
 
     first_raw = out["first_seal_time"].fillna("").astype(str) if "first_seal_time" in out.columns else pd.Series("", index=out.index)
     first_min = first_raw.map(_seal_minutes).to_numpy(dtype=float)
     time_arr = np.select(
         [np.isnan(first_min), first_min <= 600, first_min <= 690, first_min <= 810],
-        [1.0, 2.0, 1.5, 1.0], default=0.5,
+        [1.5, 3.0, 2.0, 1.0], default=0.5,
     )
     time_part = pd.Series(time_arr, index=out.index).where(limit_up, 0.0)
     lianban = _num(out, "lianban")
-    lb_bonus = pd.Series(np.interp(lianban.fillna(1.0), [1, 2, 3, 4, 5], [0.2, 0.6, 1.0, 1.0, 0.4]), index=out.index)
+    lb_bonus = pd.Series(np.interp(lianban.fillna(1.0), [1, 2, 3, 4, 5], [0.2, 1.0, 2.0, 2.0, 0.8]), index=out.index)
     lb_bonus = lb_bonus.where(limit_up & lianban.notna(), 0.0)
     breaks = _num(out, "break_count")
-    break_pen = breaks.clip(lower=0, upper=3).fillna(0.0) * 2.0
-    break_pen = break_pen.where(~(broken & breaks.isna()), 2.0)
+    break_pen = breaks.clip(lower=0, upper=3).fillna(0.0) * 3.0
+    break_pen = break_pen.where(~(broken & breaks.isna()), 3.0)
     out["封板分"] = (state_part + seal_part + time_part + lb_bonus - break_pen).clip(0, WEIGHTS["封板"])
 
     # ---- 题材 5：热度排名(2.5) + 主线前三(1.5) + 近期龙头(1.0)；无映射记中性 1.0 ----
@@ -741,7 +744,7 @@ def _score(df: pd.DataFrame, env: dict) -> pd.DataFrame:
     theme_part = theme_rank.fillna(0.0).clip(0, 1) * 2.5 + is_top.astype(float) * 1.5 + is_leader.astype(float) * 1.0
     out["题材分"] = theme_part.where(theme_rank.notna(), 1.0).clip(0, WEIGHTS["题材"])
 
-    # ---- 情绪 10：实时情绪温度直接折算 ----
+    # ---- 情绪 5：实时情绪温度直接折算 ----
     out["情绪分"] = float(env.get("score") or 0.0) / 100.0 * WEIGHTS["情绪"]
 
     out["评分"] = (
@@ -754,7 +757,8 @@ def _score(df: pd.DataFrame, env: dict) -> pd.DataFrame:
 # 模式过滤与文案
 # --------------------------------------------------------------------------- #
 def _apply_mode(u: pd.DataFrame, preset: dict, *, min_lb: float,
-                min_amount_yi: float, exclude_broken: bool) -> pd.DataFrame:
+                min_amount_yi: float, exclude_broken: bool,
+                quality: bool = True) -> pd.DataFrame:
     pct = _num(u, "pct")
     amount = _num(u, "amount")
     lb = _num(u, "volume_ratio")
@@ -797,8 +801,14 @@ def _apply_mode(u: pd.DataFrame, preset: dict, *, min_lb: float,
         rp = _num(u, "range_pos")
         # 腾讯快照无最高/最低价时用「站上分时均价」近似日内位置，避免数据源差异误杀
         mask &= (rp >= float(preset["min_range_pos"])) | (rp.isna() & u["above_vwap"].astype(bool))
-    if exclude_broken:
+    if exclude_broken or quality:
         mask &= ~u["is_broken"].astype(bool)
+    if quality:
+        # 高质量精选：换手过高抛压大；涨停股封单/成交额不过 15% 视为封单不坚决（无封单数据放行）
+        mask &= _num(u, "turnover").fillna(0.0) <= QUALITY_LIMITS["max_turnover"]
+        seal = _num(u, "seal_amount")
+        seal_ratio_amt = seal / amount.replace(0, np.nan)
+        mask &= seal.isna() | (seal_ratio_amt >= QUALITY_LIMITS["min_seal_amount_ratio"])
     return u[mask].copy()
 
 
@@ -1016,11 +1026,12 @@ def fetch_intraday_bundle(now: datetime | None = None) -> dict:
 def pick_intraday(
     *,
     mode: str = "综合评分",
-    max_picks: int = 15,
+    max_picks: int = 8,
     min_lb: float = 0.0,
     min_amount_yi: float = 0.0,
     gate: bool = True,
     exclude_broken: bool = False,
+    quality: bool = True,
     bundle: dict | None = None,
     now: datetime | None = None,
 ) -> dict:
@@ -1080,7 +1091,8 @@ def pick_intraday(
     universe = _attach_theme(universe, theme_maps)
     universe = _score(universe, env)
     matched = _apply_mode(universe, preset, min_lb=min_lb,
-                          min_amount_yi=min_amount_yi, exclude_broken=exclude_broken)
+                          min_amount_yi=min_amount_yi, exclude_broken=exclude_broken,
+                          quality=quality)
 
     picked = matched.copy()
     prefer = ["speed", "评分", "amount"] if preset.get("sort_speed") else ["评分", "amount", "speed"]

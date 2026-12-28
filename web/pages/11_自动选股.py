@@ -15,7 +15,7 @@ st.set_page_config(page_title="自动选股 · fupan_mvp", page_icon="🎯", lay
                    initial_sidebar_state="auto")
 
 from data_pipeline import db
-from data_pipeline.selector import MODES, STRICT_LIMITS, select_stocks
+from data_pipeline.selector import MODES, QUALITY_LIMITS, STRICT_LIMITS, select_stocks
 from data_pipeline.signal_eval import evaluate as evaluate_signals
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
 from web.components.ui import (
@@ -37,60 +37,62 @@ if not trade_date:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _picks(trade_date: str, mode: str, theme: str, exclude_yizi: bool, max_picks: int,
-           strict: bool, tradable: bool, composite: bool) -> dict:
+           strict: bool, quality: bool, composite: bool) -> dict:
     result = select_stocks(trade_date, mode=mode,
                            theme=None if theme == "全部" else theme, max_picks=max_picks,
-                           strict=strict, tradable=tradable, composite=composite)
+                           strict=strict, tradable=False, composite=composite,
+                           quality=quality)
     if exclude_yizi and not result["picks"].empty:
         result["picks"] = result["picks"].query("limit_type != '一字板'").reset_index(drop=True)
     return result
 
 
 # ---- 筛选控件 ----
-c1, c2, c3, c4, c5 = st.columns([1.4, 1.2, 1.2, 1, 1])
+c1, c2, c3, c4, c5 = st.columns([1.4, 1.2, 1.0, 1.0, 1.2])
 mode = c1.selectbox("选股模式", list(MODES), index=0)
 heat = db.read_table("sector_heat", trade_date)
 theme_options = ["全部"] + list(heat.head(15)["board_name"].astype(str)) if not heat.empty else ["全部"]
 theme = c2.selectbox("主线题材", theme_options)
-max_picks = c3.slider("最多展示", 5, 30, 15, step=5)
+max_picks = c3.slider("最多精选", 3, 20, 8, step=1)
 exclude_yizi = c4.checkbox("排除一字板", value=True, help="一字板次日通常无法买入")
-tradable = c5.checkbox("只看可参与", value=True,
-                       help="只保留 9:30~10:30 首封、封单不过厚、非一字的换手板，"
-                            "次日实盘大概率买得到；连板股多为秒板/一字会被滤除")
+quality = c5.checkbox("高质量精选", value=True,
+                      help="默认窄口径：封单/成交额≥25%、零炸板、换手≤10%、10:00 前首封"
+                           "（断板反包放宽）、非一字；宁缺毋滥，取消可看全池")
 strict = st.checkbox("叠加严格过滤（换手≤8%·成交额≤5亿·无炸板）", value=False,
-                     help="进一步提纯胜率，代价是信号天数更少；小样本验证，可能随数据调整")
-composite = st.checkbox("四维复合排序（情绪门控×题材×资金×消息）", value=True,
-                        help="按情绪/题材/资金/消息四维各 25 分合成排序，"
-                             "并用市场温度档位控制仓位：冰点档不入选")
+                     help="进一步提纯，代价是信号天数更少；小样本验证，可能随数据调整")
+composite = st.checkbox("四维复合排序（资金45×情绪15×题材15×消息25）", value=True,
+                        help="资金强度优先、降低题材与情绪权重；情绪冰点档不入选")
 st.caption(MODES[mode]["desc"])
 
 with st.spinner("正在按四维复合评分…" if composite else "正在按五因子评分…"):
-    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks, strict, tradable,
+    result = _picks(trade_date, mode, theme, exclude_yizi, max_picks, strict, quality,
                     composite)
 
 # ---- 历史信号表现（与当前筛选此刻数对齐的回测） ----
 @st.cache_data(ttl=1800, show_spinner=False)
 def _eval_cached(mode: str, max_picks: int, strict: bool, exclude_yizi: bool,
-                 tradable: bool, composite: bool) -> dict:
+                 quality: bool, composite: bool) -> dict:
     """历史信号评估约需 12 秒且仅随筛选参数变化；缓存 30 分钟避免每次交互重跑。"""
     return evaluate_signals(mode=mode, max_picks=max_picks, strict=strict,
-                            exclude_yizi=exclude_yizi, tradable=tradable,
-                            composite=composite)
+                            exclude_yizi=exclude_yizi, tradable=False,
+                            quality=quality, composite=composite)
 
 
 with st.spinner("正在评估历史信号表现…"):
-    eval_result = _eval_cached(mode, max_picks, strict, exclude_yizi, tradable, composite)
+    eval_result = _eval_cached(mode, max_picks, strict, exclude_yizi, quality, composite)
 metrics = eval_result.get("metrics") or {}
 if metrics:
     h1, h2, h3, h4 = st.columns(4)
-    label = "可参与口径胜率" if tradable else "历史信号胜率"
+    label = "高质量精选胜率" if quality else "历史信号胜率"
     h1.metric(label, f"{metrics['win_rate'] * 100:.1f}%")
     h2.metric("平均单笔", f"{metrics['avg_return'] * 100:+.2f}%")
     h3.metric("盈亏比", "∞" if metrics["profit_factor"] == float("inf") else f"{metrics['profit_factor']:.2f}")
     h4.metric("信号天数/成交", f"{metrics['signal_days']} 天 / {metrics['trade_count']} 笔")
     st.caption(
-        "按当前模式/数量/一字板/可参与/严格过滤统计历史信号（T 日涨停收盘价买入、T+1 开盘价卖出、"
-        "扣 0.1% 成本，不含题材筛选）；样本较少仅作思路参考，不代表未来收益。"
+        f"按当前模式/精选口径/数量统计历史信号（T 日涨停收盘价买入、T+1 开盘价卖出、扣 0.1% 成本，"
+        f"不含题材筛选）；高质量精选门槛：封单/成交额≥{QUALITY_LIMITS['min_seal_amount_ratio']:.2f}、"
+        f"零炸板、换手≤{QUALITY_LIMITS['max_turnover']:.0f}%、10:00 前首封或反包、非一字。"
+        "样本仅 18 个交易日，仅作思路参考，不代表未来收益。"
     )
 else:
     st.caption("该模式在当前过滤下暂无历史信号样本。")
@@ -192,24 +194,25 @@ if selected and selected.selection.rows:
 with st.expander("打分模型说明"):
     if composite:
         st.caption(
-            "四维综合分满分 100＝情绪(25)＋题材(25)＋资金(25)＋消息(25)，按此排序；"
+            "四维综合分满分 100＝资金(45)＋情绪(15)＋题材(15)＋消息(25)，按此排序；"
             "下方五因子「评分」仍保留供对照。\n"
-            "· 情绪：当日市场温度直接折算(25)，同时按温度分档做仓位门控——"
+            "· 情绪：当日市场温度直接折算(15)，同时按温度分档做仓位门控——"
             "≥75 重仓、60~75 标准仓、30~60 减半仓、<30 空仓观察(不入选)。\n"
-            "· 题材：所属题材热度排名(15)＋主线地位(5)＋板块涨停家数(5)，"
+            "· 题材：所属题材热度排名(9)＋主线地位(4)＋板块涨停家数(2)，"
             "概念接口未落地时用行业热度近似。\n"
-            "· 资金：封单/流通市值比(10)＋封单/成交额比排名(10)＋低换手(5)－炸板惩罚。\n"
+            "· 资金：封单/成交额排名(18)＋封成比排名(12)＋封单额排名(5)＋低换手(10)－炸板惩罚。\n"
             "· 消息：当日新闻题材标签与个股概念标签匹配(25)；新闻拉取失败时降级为"
             "行业/名称在新闻标题中的直匹配，仍无数据则记 0 分（只影响排序，不设门槛）。\n"
             "信号只使用 T 日收盘后数据，不代表次日必然可买入。"
         )
     st.caption(
-        "五因子评分满分 100＝连板地位(25)＋封单强度(25)＋题材热度(20)＋封板质量(20)＋市场情绪(10)。\n"
-        "· 连板地位：3~4 板最高，2 板次之，首板再次，5 板以上高位衰减；断板反包小幅加成。\n"
-        "· 封单强度：当日封单额排名百分位(20)＋封单/流通市值封成比(5，封成比 10% 满分)。\n"
-        "· 题材热度：所属题材当日热度排名(15)＋题材龙头(5)。\n"
-        "· 封板质量：首次封板时间早晚(10)＋未炸板(5)＋可参与性(一字板计 0，5)。\n"
+        "五因子评分满分 100＝连板地位(25)＋封单强度(30)＋题材热度(10)＋封板质量(25)＋市场情绪(10)。\n"
+        "· 连板地位：3~4 板最高(25)，2 板(20)、首板(14)，5 板以上高位衰减(10)；断板反包加成 3。\n"
+        "· 封单强度：封单/成交额排名(15)＋封单/流通市值封成比排名(8)＋封单额排名(7)。\n"
+        "· 题材热度：所属题材当日热度排名(7)＋主线前三(2)＋题材龙头(1)。\n"
+        "· 封板质量：首次封板时段(10)＋未炸板(6)＋低换手(5)＋可参与性(一字板计 0，4)。\n"
         "· 市场情绪：按当日温度分加成，冰点自动提示降低仓位。\n"
-        "信号只使用 T 日收盘后数据；当前概念板块接口未落地，题材用行业热度近似，"
-        "接入真实概念后会替换「行业·」主题。"
+        "默认高质量精选：封单/成交额≥25%、零炸板、换手≤10%、10:00 前首封（反包放宽）、非一字；"
+        "本地 18 个信号日验证，窄口径次日胜率 61.5%（全池 52.4%）、均值 +2.53%（全池 +0.77%）。"
+        "信号只使用 T 日收盘后数据，不代表次日必然可买入。"
     )
