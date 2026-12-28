@@ -17,9 +17,9 @@ st.set_page_config(page_title="涨停回调 · fupan_mvp", page_icon="📉", lay
 from data_pipeline.pullback import WEIGHTS, screen_pullback
 from data_pipeline.selector import sentiment_gate
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, eastmoney_batch_watchlist, site_path, stock_app_links, stock_pick_hint, stock_table,
+    download_csv, eastmoney_batch_watchlist, eastmoney_kline_block, site_path,
+    stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("picker")
@@ -140,7 +140,6 @@ selected = stock_table(
 if selected.selection.rows:
     row_idx = int(selected.selection.rows[0])
     stock = picks.iloc[row_idx]
-    st.markdown(f"### {stock['name']} · {stock['code']} K线")
     st.markdown(
         "".join(
             [
@@ -152,7 +151,7 @@ if selected.selection.rows:
         ),
         unsafe_allow_html=True,
     )
-    render_kline(str(stock["code"]), str(stock["name"]), height=420)
+    st.markdown(eastmoney_kline_block(stock["code"], stock["name"]), unsafe_allow_html=True)
     with st.expander(f"{stock['name']} 评分明细与提示", expanded=True):
         st.caption(
             f"评分 {float(stock['评分']):.1f} / 100 ＝ "

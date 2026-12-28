@@ -21,9 +21,9 @@ from data_pipeline.prev_zt import (
     ensure_prev_zt_quotes, load_prev_zt_performance, summarize_performance,
 )
 from web.app import apply_theme, color_chip, render_sidebar
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    PLOTLY_CONFIG, download_csv, stock_app_links, stock_pick_hint, stock_table,
+    PLOTLY_CONFIG, download_csv, eastmoney_kline_block, stock_app_links,
+    stock_pick_hint, stock_table,
 )
 
 BUCKETS = ["晋级涨停", "强势", "红盘", "小幅回落", "大面"]
@@ -234,8 +234,7 @@ stock_app_links(table)
 picked = stock_table(table, hide_index=False, height=420)
 if picked.selection.rows:
     stock = table.iloc[picked.selection.rows[0]]
-    st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
-    render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
+    st.markdown(eastmoney_kline_block(stock["代码"], stock["名称"]), unsafe_allow_html=True)
 
 with st.expander("指标说明"):
     st.caption(

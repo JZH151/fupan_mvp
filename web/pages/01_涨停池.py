@@ -16,10 +16,9 @@ st.set_page_config(page_title="涨停池 · fupan_mvp", page_icon="📈", layout
 
 from data_pipeline import db
 from web.app import apply_theme, bar_column, color_chip, progress_column, render_sidebar
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    PLOTLY_CONFIG, download_csv, eastmoney_batch_watchlist, stock_app_links,
-    stock_pick_hint, stock_table,
+    PLOTLY_CONFIG, download_csv, eastmoney_batch_watchlist, eastmoney_kline_block,
+    stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("home")
@@ -96,8 +95,7 @@ selected = stock_table(
 )
 if selected.selection.rows:
     stock = sorted_view.iloc[selected.selection.rows[0]]
-    st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
-    render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
+    st.markdown(eastmoney_kline_block(stock["代码"], stock["名称"]), unsafe_allow_html=True)
 
 st.markdown("### 封单金额 Top 20")
 top = view.sort_values("seal_amount", ascending=False).head(20).sort_values("seal_amount")

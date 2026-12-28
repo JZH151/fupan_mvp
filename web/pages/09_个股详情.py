@@ -1,4 +1,4 @@
-"""个股详情页：前复权 K 线、均线、成交量与近期涨停记录。"""
+"""个股详情页：东方财富行情入口、近 20 日成交明细与近期涨停记录。"""
 from __future__ import annotations
 
 import sys
@@ -23,8 +23,7 @@ from data_pipeline.watchlist import (
     remove as remove_watchlist,
 )
 from web.app import apply_theme, color_chip
-from web.components.kline_chart import render_kline
-from web.components.ui import site_path, stock_link
+from web.components.ui import eastmoney_link_html, site_path, stock_link
 
 apply_theme("home")
 st.title("个股详情")
@@ -45,16 +44,16 @@ if not raw_code or not raw_code.isdigit():
             unsafe_allow_html=True,
         )
     else:
-        st.caption("从涨停池、连板梯队、大数据榜单点击股票，即可打开这里查看 K 线。")
+        st.caption("从涨停池、连板梯队、大数据榜单点击股票，即可打开这里查看东方财富行情入口。")
     st.stop()
 
 code = raw_code.zfill(6)
 name = resolve_name(code)
-with st.spinner("正在加载 K 线数据…"):
+with st.spinner("正在加载个股行情数据…"):
     kline = load_kline(code)
 
 if kline.empty:
-    st.error("未获取到该股票的 K 线数据，可能是代码不存在或行情接口暂时不可用。")
+    st.error("未获取到该股票的行情数据，可能是代码不存在或行情接口暂时不可用。")
     st.stop()
 
 last = kline.iloc[-1]
@@ -95,7 +94,9 @@ if compare_codes:
 st.markdown(f'<a class="stock-link" href="{site_path("自选股")}">查看自选股 →</a>',
             unsafe_allow_html=True)
 
-render_kline(code, name, height=520, show_metrics=True)
+st.markdown(f"### {name} · {code} · 东方财富行情")
+st.markdown(eastmoney_link_html(code), unsafe_allow_html=True)
+st.caption("K 线统一在东方财富查看（手机端唤起东方财富 App，电脑端打开东财网页行情）；下方保留近 20 日成交明细与近期涨停记录。")
 
 with st.expander("最近 20 个交易日明细"):
     detail = kline.copy()

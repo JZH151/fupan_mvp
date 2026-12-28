@@ -17,9 +17,9 @@ from data_pipeline.news import (
     rank_card_html, rank_news, with_tags,
 )
 from web.app import apply_theme, bar_column, color_chip
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, news_detail_url, site_path, stock_app_links, stock_pick_hint, stock_table,
+    download_csv, eastmoney_kline_block, news_detail_url, site_path,
+    stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("news")
@@ -136,8 +136,7 @@ else:
     )
     if picked.selection.rows:
         stock = show.iloc[picked.selection.rows[0]]
-        st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
-        render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
+        st.markdown(eastmoney_kline_block(stock["代码"], stock["名称"]), unsafe_allow_html=True)
 
 st.markdown(f'<div class="fab"><a href="{site_path("消息面?refresh=1")}" title="刷新消息">↻</a></div>',
             unsafe_allow_html=True)

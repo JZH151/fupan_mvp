@@ -20,9 +20,9 @@ from data_pipeline.fund_flow import load_fund_flow
 from data_pipeline.lhb import load_lhb
 from data_pipeline.limit_up import load_limit_up
 from web.app import apply_theme, color_chip, render_sidebar
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, num_list, stock_app_links, stock_pick_hint, stock_table,
+    download_csv, eastmoney_kline_block, num_list, stock_app_links,
+    stock_pick_hint, stock_table,
 )
 
 
@@ -287,5 +287,4 @@ picked = stock_table(
 )
 if picked.selection.rows:
     stock = detail.iloc[picked.selection.rows[0]]
-    st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
-    render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
+    st.markdown(eastmoney_kline_block(stock["代码"], stock["名称"]), unsafe_allow_html=True)

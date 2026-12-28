@@ -23,10 +23,9 @@ from data_pipeline.sector_heat import load_sector_heat
 from data_pipeline.theme_role import ROLE_COLORS, stock_roles, theme_lifecycle
 from web.app import apply_theme, color_chip, render_sidebar
 from web.components.heat_map import render_heat_map
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    PLOTLY_CONFIG, download_csv, rotation_matrix, stock_app_links, stock_pick_hint,
-    stock_table,
+    PLOTLY_CONFIG, download_csv, eastmoney_kline_block, rotation_matrix,
+    stock_app_links, stock_pick_hint, stock_table,
 )
 
 PAGE_CSS = """
@@ -445,8 +444,7 @@ else:
         picked = stock_table(ranked, hide_index=False)
         if picked.selection.rows:
             stock = ranked.iloc[picked.selection.rows[0]]
-            st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
-            render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
+            st.markdown(eastmoney_kline_block(stock["代码"], stock["名称"]), unsafe_allow_html=True)
 
 st.markdown("---")
 st.caption(f"共 {len(view)} 个板块 · {tab_caption} · 点击卡片切换上方成分股明细")

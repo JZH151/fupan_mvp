@@ -16,9 +16,9 @@ st.set_page_config(page_title="盘中选股 · fupan_mvp", page_icon="⚡", layo
 
 from data_pipeline import intraday_pick as ip
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, eastmoney_batch_watchlist, site_path, stock_app_links, stock_pick_hint, stock_table,
+    download_csv, eastmoney_batch_watchlist, eastmoney_kline_block, site_path,
+    stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("picker")
@@ -197,7 +197,9 @@ def _render_body(mode: str, max_picks: int, min_lb: float, min_amount: float,
     selected = stock_table(table, height=520, column_config=cfg)
     if selected.selection.rows:
         stock = picks.iloc[int(selected.selection.rows[0])]
-        st.markdown(f"### {stock['name']} · {stock['code']} K线")
+        st.markdown(
+            f"### {stock['name']} · {stock['code']} · 评分与标签"
+        )
         detail_chips = [
             color_chip(str(stock["状态"]), "#ff7a45"),
             color_chip(f"评分 {float(stock['评分']):.1f}", "#a855f7"),
@@ -206,7 +208,7 @@ def _render_body(mode: str, max_picks: int, min_lb: float, min_amount: float,
             color_chip(f"成交 {float(stock['成交额(亿)']):.2f} 亿", "#ffb020"),
         ]
         st.markdown("".join(detail_chips), unsafe_allow_html=True)
-        render_kline(str(stock["code"]), str(stock["name"]), height=420)
+        st.markdown(eastmoney_kline_block(stock["code"], stock["name"]), unsafe_allow_html=True)
         with st.expander(f"{stock['name']} 评分明细与提示", expanded=True):
             st.caption(
                 f"评分 {float(stock['评分']):.1f} / 100 ＝ "

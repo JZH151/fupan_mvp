@@ -18,9 +18,9 @@ from data_pipeline import db
 from data_pipeline.selector import MODES, STRICT_LIMITS, select_stocks
 from data_pipeline.signal_eval import evaluate as evaluate_signals
 from web.app import apply_theme, color_chip, progress_column, render_sidebar
-from web.components.kline_chart import render_kline
 from web.components.ui import (
-    download_csv, eastmoney_batch_watchlist, site_path, stock_app_links, stock_pick_hint, stock_table,
+    download_csv, eastmoney_batch_watchlist, eastmoney_kline_block, site_path,
+    stock_app_links, stock_pick_hint, stock_table,
 )
 
 apply_theme("home")
@@ -183,8 +183,7 @@ selected = stock_table(
 )
 if selected.selection.rows:
     stock = table.iloc[selected.selection.rows[0]]
-    st.markdown(f"### {stock['名称']} · {stock['代码']} K线")
-    render_kline(str(stock["代码"]), str(stock["名称"]), height=420)
+    st.markdown(eastmoney_kline_block(stock["代码"], stock["名称"]), unsafe_allow_html=True)
     with st.expander(f"{stock['名称']} 评分明细与提示", expanded=True):
         st.markdown(f"**选股理由**：{stock['选股理由']}")
         st.markdown(f"**风险提示**：{stock['风险提示']}")

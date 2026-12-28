@@ -222,7 +222,7 @@ def _tap_url(code: object, platform: str) -> str:
     """点击个股的跳转目标：手机端直跳东财 App 个股行情，其余打开站内个股详情。
 
     手机端表格由 stock_table 在主文档直接渲染 <a> 锚点（_app_href）；这里集中给 HTML
-    榜单（stock_link）、K 线入口与电脑端 dataframe 链接值复用同一套地址规则。
+    榜单（stock_link）、东财行情入口与电脑端 dataframe 链接值复用同一套地址规则。
     """
     return _app_href(code, platform) or detail_url(code)
 
@@ -238,7 +238,7 @@ def stock_tap_url(code: object) -> str:
 
 
 def eastmoney_link_html(code: object) -> str:
-    """K 线区域下方的东方财富入口：手机端唤起 App，另附东财网页行情回退。"""
+    """东方财富行情入口：手机端唤起 App，另附东财网页行情回退。"""
     app_url = eastmoney_app_url(code)
     web_url = eastmoney_quote_url(code)
     if app_url != web_url:
@@ -256,14 +256,22 @@ def eastmoney_link_html(code: object) -> str:
     return f'<div class="ext-links">{"".join(links)}</div>'
 
 
+def eastmoney_kline_block(code: object, name: str = "") -> str:
+    """选中个股后的东方财富行情入口块；K 线统一在东方财富查看，不再自绘。"""
+    code_str = str(code or "").strip()
+    digits = code_str.zfill(6) if code_str.isdigit() else code_str
+    title = " · ".join(x for x in (str(name or "").strip(), digits, "东方财富行情") if x)
+    return f"<h3>{_esc(title)}</h3>{eastmoney_link_html(digits)}"
+
+
 def stock_pick_hint() -> str:
     """表格下方操作提示：手机端点击股票名称/胶囊直跳东财 App，电脑端打开站内详情。"""
     if _client_platform():
         return (
             "直接点下方表格里的股票名称或上方胶囊跳转东方财富 APP（未能唤起时回退东财网页行情）；"
-            "展开「完整表格」可排序并勾选行在本页看 K 线"
+            "展开「完整表格」可排序并勾选个股查看东财行情入口"
         )
-    return "点股票名称打开个股详情；点左侧复选框在本页展开 K 线"
+    return "点股票名称打开个股详情；点左侧复选框可勾选个股查看东财行情入口"
 
 
 def _table_cell_text(value: object) -> str:
@@ -341,8 +349,8 @@ def stock_table(
     """股票表格：手机端用真实锚点 HTML 表，电脑端保持可排序 dataframe。
 
     手机端名称列是主文档 <a href="intent://…">（iOS 为 eastmoney://），手指点击即原生
-    导航唤起东财 App，不再经过 canvas window.open 或 iframe 钩子；需要排序或勾选行在
-    本页看 K 线时展开「完整表格」（其中名称列为纯文本，避免误触空白页）。返回值仍是
+    导航唤起东财 App，不再经过 canvas window.open 或 iframe 钩子；需要排序或勾选行查看
+    东财行情入口时展开「完整表格」（其中名称列为纯文本，避免误触空白页）。返回值仍是
     st.dataframe 的选择状态，调用方继续用 ``selected.selection.rows`` 读取行号。
     """
     import streamlit as st
@@ -354,7 +362,7 @@ def stock_table(
         if html_table:
             st.markdown(html_table, unsafe_allow_html=True)
         cfg.pop("名称", None)
-        with st.expander("完整表格：排序 / 勾选行在本页看 K 线", expanded=False):
+        with st.expander("完整表格：排序 / 勾选行查看东财行情", expanded=False):
             frame_kwargs: dict = dict(
                 use_container_width=True,
                 hide_index=hide_index,
