@@ -1,8 +1,8 @@
 """盘中选股：交易时段实时行情快照 + 多因子评分，输出实时候选池。
 
 数据源与口径：
-- 实时快照：腾讯行情排行接口（并发分页拉取，全市场约 5500 只、约 5 秒；含量比、
-  涨速、换手率、成交额、流通市值、主力净流入与最新价/涨跌额），失败时退回
+- 实时快照：腾讯行情排行接口（16 线程并发分页 + 连接复用，全市场约 5500 只、
+  约 3~4 秒；含量比、涨速、换手率、成交额、流通市值、主力净流入与最新价/涨跌额），失败时退回
   AkShare 东财 ``stock_zh_a_spot_em``（含今开/最高/最低/5 分钟涨跌，但 push2
   经常限流）。两种快照归一化为同一字段表，缺失字段在评分里按中性分处理。
 - 盘中涨停池/炸板池：东财 ``stock_zt_pool_em`` / ``stock_zt_pool_zbgc_em``
@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -82,6 +83,10 @@ _TX_HEADERS = {
                   "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
     "Referer": "https://stockapp.finance.qq.com/mstats/",
 }
+_TX_LOCAL = threading.local()
+_POOL_CACHE: dict[str, tuple[float, pd.DataFrame, pd.DataFrame]] = {}
+_POOL_CACHE_LOCK = threading.Lock()
+_POOL_CACHE_TTL = 20.0
 
 
 # --------------------------------------------------------------------------- #
@@ -172,6 +177,16 @@ def session_state(now: datetime | None = None) -> dict:
 # --------------------------------------------------------------------------- #
 # 实时快照
 # --------------------------------------------------------------------------- #
+def _tx_session() -> requests.Session:
+    """每个请求线程复用一个 Session（HTTP keep-alive），避免每页重复 TLS 握手。"""
+    sess = getattr(_TX_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.headers.update(_TX_HEADERS)
+        _TX_LOCAL.session = sess
+    return sess
+
+
 def _tx_page(offset: int, count: int = 200, tries: int = 2) -> tuple[int, list[dict]]:
     """腾讯行情排行单页（每页上限 200 条）；失败重试一次。"""
     params = {
@@ -181,14 +196,15 @@ def _tx_page(offset: int, count: int = 200, tries: int = 2) -> tuple[int, list[d
     last: Exception | None = None
     for attempt in range(tries):
         try:
-            resp = requests.get(_TX_URL, params=params, headers=_TX_HEADERS, timeout=12)
+            resp = _tx_session().get(_TX_URL, params=params, timeout=(3, 6))
             resp.raise_for_status()
             data = (resp.json() or {}).get("data") or {}
             return int(data.get("total") or 0), list(data.get("rank_list") or [])
         except Exception as exc:  # noqa: BLE001 - 网络/解析异常统一重试
             last = exc
+            _TX_LOCAL.session = None  # 连接异常时丢弃坏连接，下次重建
             if attempt < tries - 1:
-                time.sleep(0.4)
+                time.sleep(0.2)
     raise last if last is not None else RuntimeError("腾讯快照请求失败")
 
 
@@ -228,7 +244,7 @@ def _parse_tx(raw: pd.DataFrame) -> pd.DataFrame:
 
 
 def _fetch_spot_tx() -> pd.DataFrame:
-    """腾讯全市场实时快照：并发分页（约 28 页，8 线程约 5 秒）。"""
+    """腾讯全市场实时快照：16 线程并发分页 + 连接复用（实测约 3.2 秒）。"""
     total, first = _tx_page(0)
     rows = list(first)
     if not rows:
@@ -238,8 +254,8 @@ def _fetch_spot_tx() -> pd.DataFrame:
     else:
         offsets = []
     if offsets:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = {pool.submit(_tx_page, off): off for off in offsets}
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            futures = [pool.submit(_tx_page, off) for off in offsets]
             for fut in as_completed(futures):
                 _, part = fut.result()
                 rows.extend(part)
@@ -349,9 +365,16 @@ def _norm_zb(raw: object) -> pd.DataFrame:
 
 
 def _fetch_pools(pool_date: str) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """盘中涨停/炸板池；同日 20 秒内复用，避免自动刷新高频冲击东财接口。"""
     errors: list[str] = []
     if not pool_date:
         return pd.DataFrame(), pd.DataFrame(), errors
+    with _POOL_CACHE_LOCK:
+        cached = _POOL_CACHE.get(pool_date)
+    if cached and time.time() - cached[0] < _POOL_CACHE_TTL:
+        zt_cached, zb_cached = cached[1], cached[2]
+        if not zt_cached.empty or not zb_cached.empty:
+            return zt_cached.copy(), zb_cached.copy(), errors
     ak_date = str(pool_date).replace("-", "")
     zt_raw = safe_call(ak.stock_zt_pool_em, date=ak_date, tries=1)
     zb_raw = safe_call(ak.stock_zt_pool_zbgc_em, date=ak_date, tries=1)
@@ -359,6 +382,10 @@ def _fetch_pools(pool_date: str) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]
     zb = _norm_zb(zb_raw)
     if zt.empty and zb.empty:
         errors.append(f"盘中涨停池/炸板池暂不可用（{pool_date}），封板维度按涨停价推断")
+    else:
+        with _POOL_CACHE_LOCK:
+            _POOL_CACHE.clear()
+            _POOL_CACHE[pool_date] = (time.time(), zt.copy(), zb.copy())
     return zt, zb, errors
 
 
