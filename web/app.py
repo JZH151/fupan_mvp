@@ -692,11 +692,21 @@ def _overview(date: str) -> None:
     st.markdown("### 近期市场温度")
     dates = sorted(db.get_available_dates())[-15:]
     zt_counts, max_tiers = [], []
-    for d in dates:
-        lu = db.read_table("limit_up", d)
-        tr = db.read_table("board_tier", d)
-        zt_counts.append(len(lu))
-        max_tiers.append(int(tr["lianban"].max()) if not tr.empty else 0)
+    if dates:
+        placeholders = ",".join("?" for _ in dates)
+        history = db.query(
+            "WITH selected(trade_date) AS (VALUES "
+            + ",".join("(?)" for _ in dates)
+            + ") "
+            "SELECT selected.trade_date, "
+            "(SELECT COUNT(*) FROM limit_up lu WHERE lu.trade_date = selected.trade_date) AS zt_count, "
+            "COALESCE((SELECT MAX(bt.lianban) FROM board_tier bt "
+            "WHERE bt.trade_date = selected.trade_date), 0) AS max_lianban "
+            "FROM selected ORDER BY selected.trade_date",
+            tuple(dates),
+        )
+        zt_counts = history["zt_count"].astype(int).tolist()
+        max_tiers = history["max_lianban"].astype(int).tolist()
     fig = go.Figure()
     fig.add_trace(
         go.Bar(
