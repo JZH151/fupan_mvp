@@ -693,7 +693,6 @@ def _overview(date: str) -> None:
     dates = sorted(db.get_available_dates())[-15:]
     zt_counts, max_tiers = [], []
     if dates:
-        placeholders = ",".join("?" for _ in dates)
         history = db.query(
             "WITH selected(trade_date) AS (VALUES "
             + ",".join("(?)" for _ in dates)
