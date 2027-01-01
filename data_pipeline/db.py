@@ -610,18 +610,20 @@ def set_meta(key: str, value: str) -> None:
 
 
 def get_available_dates() -> list[str]:
-    """返回库中已有数据的交易日，倒序（最新在前）。"""
-    frames = []
-    for table in ("zt_pool", "limit_up", "daily_quote", "board_tier"):
-        frames.append(query(f"SELECT DISTINCT trade_date FROM {table}"))
-    all_dates = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-    if all_dates.empty:
-        return []
-    dates = sorted(
-        {str(d) for d in all_dates["trade_date"].dropna().tolist()},
-        reverse=True,
+    """返回库中已有数据的交易日，倒序（最新在前）。
+
+    用一条 UNION 查询替代多次连接/读取，减少页面反复渲染时的 SQLite 开销。
+    """
+    df = query(
+        "SELECT trade_date FROM zt_pool "
+        "UNION SELECT trade_date FROM limit_up "
+        "UNION SELECT trade_date FROM daily_quote "
+        "UNION SELECT trade_date FROM board_tier "
+        "ORDER BY trade_date DESC"
     )
-    return dates
+    if df.empty:
+        return []
+    return [str(d) for d in df["trade_date"].dropna().tolist()]
 
 
 def get_latest_date() -> str | None:
