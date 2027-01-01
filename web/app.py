@@ -441,43 +441,6 @@ def color_chip(text: str, color: str) -> str:
     return f'<span class="chip" style="--chip:{color}">{text}</span>'
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def auto_refresh() -> dict:
-    """打开应用时低频检查最新交易日；30 分钟内页面切换不重复联网。
-
-    将 AkShare 数据拉取模块延迟到检查时导入，避免仅加载首页模块就初始化
-    全套行情依赖。情绪历史仅在数据更新或计算口径升级时补算。
-    """
-    from data_pipeline.fetch_daily import initialize, refresh_latest
-
-    dates = db.get_available_dates()
-    had_data = bool(dates)
-    if not dates:
-        result = initialize()
-    else:
-        try:
-            result = refresh_latest(days=1, force=False)
-        except Exception as exc:  # noqa: BLE001 - 联网失败时沿用本地数据
-            result = {
-                "updated": False, "latest": dates[0], "dates": dates,
-                "errors": [f"自动检查最新交易日失败：{exc}"],
-            }
-    try:
-        from data_pipeline.market_data import refresh_market_data
-
-        if result.get("updated"):
-            refresh_market_data()
-    except Exception:  # noqa: BLE001 - 市场数据缺失不应阻断页面
-        pass
-    try:
-        from data_pipeline.sentiment import compute_all_sentiment
-
-        if (not had_data) or result.get("updated") or db.get_meta("sentiment_version") != "2":
-            compute_all_sentiment()
-    except Exception:  # noqa: BLE001 - 情绪指标缺失不应阻断页面
-        pass
-    return result
-
 
 def ensure_metrics(trade_date: str) -> None:
     """保证指定日期的派生指标已计算（直接打开子页面时也能用）。"""
@@ -498,6 +461,8 @@ def ensure_metrics(trade_date: str) -> None:
 def sync_latest_data() -> None:
     """拉取最新交易日并强制把复盘日切到最新，避免刷新后仍停留在旧日期。"""
     try:
+        from data_pipeline.fetch_daily import refresh_latest
+
         with st.spinner("正在同步最新交易日…"):
             info = refresh_latest(days=1, force=True)
         latest = db.get_available_dates()[0]
@@ -514,7 +479,6 @@ def sync_latest_data() -> None:
             message += "；指数/宽度/情绪已更新"
     except Exception as exc:  # noqa: BLE001
         message = f"同步失败：{exc}"
-    auto_refresh.clear()
     st.cache_data.clear()
     st.session_state["sync_message"] = message
     st.query_params["date"] = db.get_available_dates()[0]
@@ -522,41 +486,23 @@ def sync_latest_data() -> None:
 
 
 def render_sidebar() -> str | None:
-    """渲染交易日期控制与侧边栏，返回选中的交易日期。"""
-    refresh_info: dict = {}
-    try:
-        with st.spinner("正在检查最新交易日…"):
-            refresh_info = auto_refresh()
-    except Exception as exc:  # noqa: BLE001
-        st.sidebar.error(f"数据检查失败：{exc}")
-
+    """渲染交易日期控制与侧边栏。页面启动只读本地数据库，不在首屏联网拉行情。"""
     dates = db.get_available_dates()
     if not dates:
-        st.sidebar.warning("数据库暂无交易日数据，请点击下方按钮重试。")
+        st.sidebar.warning("数据库暂无交易日数据，请点击下方按钮初始化。")
         if st.sidebar.button("立即初始化"):
             sync_latest_data()
         return None
 
     latest = dates[0]
     param_date = str(st.query_params.get("date", ""))
-    # 自动同步到新交易日时只强制跳转一次；之后尊重用户手动选择的历史日期
-    jump_key = f"auto_refresh_jumped:{refresh_info.get('latest', '')}"
-    if refresh_info.get("updated") and not st.session_state.get(jump_key):
-        param_date = latest
-        st.session_state[jump_key] = True
-        st.session_state["auto_refresh_note"] = f"已自动刷新到最新交易日 {latest}"
-    elif param_date not in dates:
+    if param_date not in dates:
         param_date = latest
     selected = param_date
     st.session_state["trade_date"] = selected
     st.query_params["date"] = selected
     ensure_metrics(selected)
-    auto_note = st.session_state.pop("auto_refresh_note", "")
-    if auto_note:
-        st.caption(auto_note)
-    refresh_errors = refresh_info.get("errors") or []
-    if refresh_errors:
-        st.sidebar.caption(f"自动同步告警：{str(refresh_errors)[:120]}")
+    st.sidebar.caption("日常行情由 GitHub 免费定时任务更新；需要立即更新时可点击「↻ 同步」。")
 
     # 主区域日期条：手机端侧边栏收起时也能直接切换交易日
     recent = list(dict.fromkeys([selected] + dates[:3]))[:3]
@@ -626,7 +572,6 @@ def render_sidebar() -> str | None:
         with st.spinner("正在全量重建最近 5 个交易日…"):
             from data_pipeline.fetch_daily import initialize
             initialize(force=True)
-        auto_refresh.clear()
         st.cache_data.clear()
         st.query_params["date"] = db.get_available_dates()[0]
         st.rerun()
