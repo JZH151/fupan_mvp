@@ -624,7 +624,8 @@ def render_sidebar() -> str | None:
         st.rerun()
     if st.sidebar.button("全量重建（5日）", use_container_width=True):
         with st.spinner("正在全量重建最近 5 个交易日…"):
-            from data_pipeline.fetch_daily import initialize\n            initialize(force=True)
+            from data_pipeline.fetch_daily import initialize
+            initialize(force=True)
         auto_refresh.clear()
         st.cache_data.clear()
         st.query_params["date"] = db.get_available_dates()[0]
