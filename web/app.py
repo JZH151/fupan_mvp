@@ -22,7 +22,6 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from data_pipeline import db
-from data_pipeline.fetch_daily import initialize, refresh_latest
 from web.components.ui import PLOTLY_CONFIG, site_path
 
 THEME_CSS = """
@@ -442,14 +441,17 @@ def color_chip(text: str, color: str) -> str:
     return f'<span class="chip" style="--chip:{color}">{text}</span>'
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def auto_refresh() -> dict:
-    """打开应用时自动联网检查并增量刷新到最新交易日。
+    """打开应用时低频检查最新交易日；30 分钟内页面切换不重复联网。
 
-    同一进程内 5 分钟缓存，避免页面切换/控件交互反复拉取；
-    失败时退回本地最新日期，不阻断页面。
+    将 AkShare 数据拉取模块延迟到检查时导入，避免仅加载首页模块就初始化
+    全套行情依赖。情绪历史仅在数据更新或计算口径升级时补算。
     """
+    from data_pipeline.fetch_daily import initialize, refresh_latest
+
     dates = db.get_available_dates()
+    had_data = bool(dates)
     if not dates:
         result = initialize()
     else:
@@ -463,16 +465,16 @@ def auto_refresh() -> dict:
     try:
         from data_pipeline.market_data import refresh_market_data
 
-        # 仅在发现新交易日时补齐指数/宽度；常规页面打开不触发全市场快照，避免首屏变慢
         if result.get("updated"):
             refresh_market_data()
-    except Exception:  # noqa: BLE001 - 市场数据缺失不应阻塞页面
+    except Exception:  # noqa: BLE001 - 市场数据缺失不应阻断页面
         pass
     try:
         from data_pipeline.sentiment import compute_all_sentiment
 
-        compute_all_sentiment()
-    except Exception:  # noqa: BLE001 - 情绪指标缺失不应阻塞页面
+        if (not had_data) or result.get("updated") or db.get_meta("sentiment_version") != "2":
+            compute_all_sentiment()
+    except Exception:  # noqa: BLE001 - 情绪指标缺失不应阻断页面
         pass
     return result
 
@@ -622,7 +624,7 @@ def render_sidebar() -> str | None:
         st.rerun()
     if st.sidebar.button("全量重建（5日）", use_container_width=True):
         with st.spinner("正在全量重建最近 5 个交易日…"):
-            initialize(force=True)
+            from data_pipeline.fetch_daily import initialize\n            initialize(force=True)
         auto_refresh.clear()
         st.cache_data.clear()
         st.query_params["date"] = db.get_available_dates()[0]
